@@ -1,0 +1,21 @@
+{
+  "name": "GlowSTL — 3D-LED-Namenslampen & Leuchtschild Generator",
+  "short_name": "GlowSTL",
+  "description": "Kostenloser Open-Source 3D-Generator für druckfertige LED-Namenslampen, Buchstabenlampen & Leuchtschilder (.STL & .ZIP) lokal im Browser.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f1522",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/favicon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

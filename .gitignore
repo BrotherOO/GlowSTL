@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Production build & local caches
+dist/
+dist-ssr/
+*.local
+.vite/
+.vercel/
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Environment variables (never commit secrets)
+.env
+.env.*
+!.env.example
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*

@@ -1,0 +1,53 @@
+{
+  "name": "glowstl",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource/alfa-slab-one": "^5.3.0",
+    "@fontsource/anton": "^5.3.0",
+    "@fontsource/archivo-black": "^5.3.0",
+    "@fontsource/bangers": "^5.3.0",
+    "@fontsource/black-ops-one": "^5.3.0",
+    "@fontsource/boogaloo": "^5.3.0",
+    "@fontsource/bubblegum-sans": "^5.3.0",
+    "@fontsource/bungee": "^5.3.0",
+    "@fontsource/carter-one": "^5.3.0",
+    "@fontsource/chewy": "^5.3.0",
+    "@fontsource/fredoka": "^5.3.0",
+    "@fontsource/lilita-one": "^5.3.0",
+    "@fontsource/lobster": "^5.3.0",
+    "@fontsource/luckiest-guy": "^5.3.0",
+    "@fontsource/oleo-script": "^5.3.0",
+    "@fontsource/pacifico": "^5.3.0",
+    "@fontsource/permanent-marker": "^5.3.0",
+    "@fontsource/righteous": "^5.3.0",
+    "@fontsource/russo-one": "^5.3.0",
+    "@fontsource/titan-one": "^5.3.0",
+    "clipper-lib": "^6.4.2",
+    "earcut": "^3.0.0",
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.468.0",
+    "opentype.js": "^1.3.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/earcut": "*",
+    "@types/opentype.js": "*",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "@types/three": "^0.170.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^5.6.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}
