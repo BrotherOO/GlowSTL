@@ -150,3 +150,4 @@ limitations under the License.
 - **Earcut** — ISC License (Copyright (c) Mapbox)
 - **JSZip** — MIT License (Copyright (c) Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso)
 - **Lucide Icons (`lucide-react`)** — ISC License (Copyright (c) Lucide Contributors)
+- **Vercel Web Analytics (`@vercel/analytics`)** — MIT License (Copyright (c) Vercel, Inc.)

@@ -30,6 +30,7 @@
     "@fontsource/righteous": "^5.3.0",
     "@fontsource/russo-one": "^5.3.0",
     "@fontsource/titan-one": "^5.3.0",
+    "@vercel/analytics": "^2.0.1",
     "clipper-lib": "^6.4.2",
     "earcut": "^3.0.0",
     "jszip": "^3.10.1",

@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Analytics } from '@vercel/analytics/react';
 
 // Free Open-Source Fonts (SIL OFL / Apache 2.0) for Live Font Previews (20 total)
 import '@fontsource/fredoka/700.css';
@@ -29,5 +30,6 @@ import './index.css';
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
+    <Analytics mode={import.meta.env.PROD ? 'production' : 'development'} />
   </StrictMode>
 );
