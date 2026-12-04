@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>3D-Druck LED-Namenslampe Anleitung &amp; Slicer | GlowSTL</title>
+    <meta
+      name="description"
+      content="Schritt-für-Schritt-Anleitung für 3D-gedruckte LED-Namenslampen &amp; Leuchtschilder: Slicer-Werte (PLA/PETG), 5V-LED-Band &amp; Wandmontage."
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="theme-color" content="#0f172a" />
+    <link rel="canonical" href="https://glowstl.de/anleitung/" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3" sizes="any" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png?v=3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
+    <link rel="stylesheet" href="/seo-guide.css" />
+
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="GlowSTL" />
+    <meta property="og:url" content="https://glowstl.de/anleitung/" />
+    <meta property="og:title" content="3D-Druck LED-Namenslampe Anleitung &amp; Slicer | GlowSTL" />
+    <meta
+      property="og:description"
+      content="Kompakte Druck- &amp; Montage-Anleitung für 3D-Druck LED-Namenslampen &amp; Leuchtschilder ohne Stützstruktur."
+    />
+    <meta property="og:image" content="https://glowstl.de/og-preview.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="3D-Druck LED-Namenslampe Anleitung &amp; Slicer | GlowSTL" />
+    <meta
+      name="twitter:description"
+      content="Kompakte Druck- &amp; Montage-Anleitung für 3D-Druck LED-Namenslampen &amp; Leuchtschilder ohne Stützstruktur."
+    />
+    <meta name="twitter:image" content="https://glowstl.de/og-preview.png" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+              {
+                "@type": "ListItem",
+                "position": 1,
+                "name": "GlowSTL",
+                "item": "https://glowstl.de/"
+              },
+              {
+                "@type": "ListItem",
+                "position": 2,
+                "name": "Anleitung",
+                "item": "https://glowstl.de/anleitung/"
+              }
+            ]
+          },
+          {
+            "@type": "HowTo",
+            "name": "3D-gedruckte LED-Namenslampe & Leuchtschild drucken und montieren",
+            "step": [
+              {
+                "@type": "HowToStep",
+                "position": 1,
+                "name": "Ohne Stützstruktur slicen",
+                "text": "Gehäuse in Wunschfarbe (PETG/PLA) und 0,4 mm Leucht-Deckel in Mattweiß mit 0,20 mm Schichthöhe auf Z=0 drucken."
+              },
+              {
+                "@type": "HowToStep",
+                "position": 2,
+                "name": "Buchstaben verkleben",
+                "text": "Gehäuse anhand der Boden-Zahlen (1 bis N) ordnen und an den 0,15 mm Klebetaschen mit Sekundenkleber verbinden."
+              },
+              {
+                "@type": "HowToStep",
+                "position": 3,
+                "name": "5V-LED einlegen & Deckel einklipsen",
+                "text": "5V-USB-COB-LED-Band durch die 1,5 mm erhöhten Kanäle führen, einkleben und die weißen Deckel auf die Innenstufe drücken."
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body class="subpage-body">
+    <header class="subpage-topbar">
+      <div class="subpage-topbar-inner">
+        <a href="/" class="subpage-logo-link" aria-label="GlowSTL Startseite">
+          <img src="/logo.svg" alt="GlowSTL Logo" height="30" />
+        </a>
+        <nav class="subpage-nav" aria-label="Seitennavigation">
+          <a href="/anleitung/" class="subpage-nav-link is-active">Anleitung</a>
+          <a href="/vorlagen/" class="subpage-nav-link">Vorlagen &amp; Schriften</a>
+          <a href="/en/" class="subpage-nav-link" hreflang="en">EN</a>
+        </nav>
+        <a href="/" class="ed-btn-primary">← Zum 3D-Studio</a>
+      </div>
+    </header>
+
+    <main class="subpage-main">
+      <header class="ed-hero">
+        <span class="ed-eyebrow">Druck- &amp; Montage-Guide</span>
+        <h1>LED-Namenslampe &amp; Leuchtschild im 3D-Druck fertigen</h1>
+        <p class="ed-lead">
+          Alle exportierten <strong>STL-Dateien</strong> liegen ab Werk flach auf Z = 0. In vier
+          ruhigen Schritten entsteht daraus ohne Stützstruktur und ohne Löten deine fertige Lampe.
+        </p>
+      </header>
+
+      <div class="ed-steps-grid">
+        <div class="ed-step">
+          <span class="ed-step-num">01 · DRUCKEN</span>
+          <h2>Gehäuse &amp; weiße Deckel</h2>
+          <p>
+            Drucke die Gehäuse in deiner Wunschfarbe und die dünnen 0,4 mm Leucht-Deckel in
+            Mattweiß — beide komplett ohne Support bei 0,20 mm Schichthöhe.
+          </p>
+        </div>
+
+        <div class="ed-step">
+          <span class="ed-step-num">02 · VERBINDEN</span>
+          <h2>Taschen zusammenkleben</h2>
+          <p>
+            Lege die Buchstaben nach den eingeprägten Zahlen (1, 2, 3…) auf eine ebene Fläche und
+            fixiere die 0,15 mm Klebetaschen mit einem Tropfen Sekundenkleber.
+          </p>
+        </div>
+
+        <div class="ed-step">
+          <span class="ed-step-num">03 · LEUCHTEN</span>
+          <h2>5V-LED &amp; Deckel-Rastung</h2>
+          <p>
+            Führe ein 5V-USB-COB-LED-Band durch die erhöhten Tunnel, klebe es innen an und drücke
+            die weißen Diffusor-Deckel sanft auf die Innenstufe.
+          </p>
+        </div>
+      </div>
+
+      <section class="ed-section-block">
+        <h2>Empfohlene Slicer-Werte</h2>
+        <p class="ed-section-sub">
+          Bewährte Standardwerte für alle gängigen FDM-Slicer mit einer 0,4 mm Standard-Düse.
+        </p>
+        <div class="ed-spec-list">
+          <div class="ed-spec-row">
+            <span class="ed-spec-label">Farbiges Gehäuse</span>
+            <span class="ed-spec-val">PETG (wärme- &amp; formstabil) oder PLA · 0,20 mm Schichthöhe · 2–3 Wandlinien · 15 % Infill</span>
+          </div>
+          <div class="ed-spec-row">
+            <span class="ed-spec-label">Leucht-Deckel (0,4 mm)</span>
+            <span class="ed-spec-val">PLA oder PETG in Mattweiß / Milchweiß · 0,20 mm Schichthöhe (2 geschlossene Deckschichten)</span>
+          </div>
+          <div class="ed-spec-row">
+            <span class="ed-spec-label">Stützstruktur</span>
+            <span class="ed-spec-val">Deaktiviert (0 % Support für alle Gehäuse und Deckel erforderlich)</span>
+          </div>
+          <div class="ed-spec-row">
+            <span class="ed-spec-label">LED-Empfehlung</span>
+            <span class="ed-spec-val">5V USB COB-LED-Streifen (8 mm breit, geprüfte Kleinspannung SELV)</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="ed-visual-grid">
+        <article class="ed-visual-card">
+          <h2>Rastkante &amp; Lichtstreuung</h2>
+          <p>
+            Das vorab eingerechnete Spaltmaß von 0,28 mm sorgt dafür, dass der weiße Deckel ohne
+            Nachschleifen sauber in das Gehäuse gleitet.
+          </p>
+          <figure class="ed-figure">
+            <img
+              src="/images/3d-druck-led-namenslampe-leuchtschild-stl-kostenlos.svg"
+              width="640"
+              height="260"
+              alt="Querschnitt 3D Druck Leuchtschild Gehäuse und 0,4 mm Diffusor Deckel"
+              title="Zweiteiliger STL-Aufbau für LED-Namenslampen"
+            />
+          </figure>
+        </article>
+
+        <article class="ed-visual-card">
+          <h2>Waagerechte Wandmontage</h2>
+          <p>
+            Beide Schlüsselloch-Aufnahmen sitzen auf exakt derselben Höhe. Der Millimeter-Bohrabstand
+            steht direkt im Konfigurator und in der ZIP-Anleitung.
+          </p>
+          <figure class="ed-figure">
+            <img
+              src="/images/3d-druck-name-leuchtschild-wandhalterung-stl.svg"
+              width="640"
+              height="260"
+              alt="Rückansicht 3D Druck Namenslampe mit waagerechter Wandhalterung"
+              title="Wasserwaagen-Bohrabstand der Steck-Buchstaben"
+            />
+          </figure>
+        </article>
+      </div>
+
+      <section class="ed-section-block">
+        <h2>Praxis-Tipps für den Zusammenbau</h2>
+        <div class="ed-accordion-list">
+          <details class="ed-accordion">
+            <summary>Warum ist ein 5V-COB-LED-Band besser als klassische LED-Stripes?</summary>
+            <p>
+              Klassische SMD-Bänder haben weite Abstände zwischen einzelnen LED-Chips, die durch
+              dünne Deckel als einzelne Lichtpunkte sichtbar sein können. Ein durchgehendes
+              5V-COB-Band leuchtet wie eine gleichmäßige Neonröhre und bleibt angenehm kühl.
+            </p>
+          </details>
+
+          <details class="ed-accordion">
+            <summary>Was tun, wenn der Deckel je nach Drucker sehr stramm oder locker sitzt?</summary>
+            <p>
+              Im <a href="/">GlowSTL 3D-Generator</a> kannst du unter „Feineinstellungen“ das
+              Deckel-Spaltmaß stufenlos zwischen 0,05 mm und 0,60 mm an deinen Drucker anpassen.
+            </p>
+          </details>
+            <details class="ed-accordion">
+              <summary>Was ist bei Stromversorgung und Wärmeentwicklung zu beachten?</summary>
+              <p>
+                Verwende ausschließlich geprüfte 5V-USB-Schutzkleinspannungs-Leuchtmittel (SELV) mit
+                geringer Wärmeentwicklung. Die Auswahl geeigneter Materialien (z. B.
+                wärmebeständiges PETG), ausreichende Belüftung und die elektrische Sicherheit beim
+                Eigenbau liegen in deiner eigenen Verantwortung.
+              </p>
+            </details>
+        </div>
+      </section>
+
+      <footer class="ed-footer">
+        <span>GlowSTL · Open Source von David Dubinski</span>
+        <div class="ed-footer-links">
+          <a href="/">3D-Studio</a>
+          <a href="/vorlagen/">Vorlagen &amp; Schriften</a>
+          <a href="/en/" hreflang="en">English</a>
+          <a href="/?legal=impressum" rel="nofollow">Impressum</a>
+          <a href="/?legal=privacy" rel="nofollow">Datenschutz</a>
+          <a href="/FONT_LICENSES.txt">Schriftlizenzen</a>
+          <a href="https://github.com/BrotherOO/GlowSTL" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </footer>
+    </main>
+
+    <script type="module" src="/src/subpageAnalytics.ts"></script>
+  </body>
+</html>

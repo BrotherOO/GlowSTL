@@ -8,6 +8,12 @@ export default defineConfig({
     assetsInlineLimit: 0,
     chunkSizeWarningLimit: 700,
     rollupOptions: {
+      input: {
+        main: 'index.html',
+        en: 'en/index.html',
+        anleitung: 'anleitung/index.html',
+        vorlagen: 'vorlagen/index.html',
+      },
       output: {
         manualChunks(id: string) {
           if (id.includes('node_modules/three')) return 'three';
@@ -19,7 +25,9 @@ export default defineConfig({
           ) {
             return 'cad-kernel';
           }
-          if (id.includes('node_modules/react')) return 'react-vendor';
+          if (id.includes('node_modules/react')) {
+            return 'react-vendor';
+          }
           if (id.includes('node_modules/lucide-react')) return 'icons';
           return undefined;
         },

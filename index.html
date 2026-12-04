@@ -1,39 +1,44 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" data-default-lang="de">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>GlowSTL — Kostenloser 3D-Druck LED-Namenslampen &amp; Leuchtschild Generator (STL)</title>
+    <title>GlowSTL: 3D-Druck Leuchtschild &amp; Name STL kostenlos</title>
     <meta
       name="description"
-      content="Kostenloser Open-Source 3D-Generator für druckfertige LED-Namenslampen, Buchstabenlampen &amp; Leuchtschilder (.STL &amp; .ZIP). Vollautomatische Klebetaschen, LED-Kanäle, Wandaufhängung, 20 freie Schriften, 20 Symbole &amp; eigener Bild-/SVG-Import — 100 % privat im Browser."
+      content="Kostenloser 3D-Druck Generator für LED-Namenslampen &amp; Leuchtschilder als STL: Klebetaschen, Kabelkanäle &amp; Wandhalter direkt im Browser."
     />
     <meta
       name="keywords"
-      content="3D Druck LED Namenslampe, LED Buchstabenlampe STL Generator, 3D LED Sign Generator free, Namenslampe 3D Drucker Konfigurator, LED Schild selber drucken, 3D Buchstaben Generator kostenlos, 3D Print Lightbox STL, Open Source 3D Generator"
+      content="3D Druck LED Namenslampe, Leuchtschild 3D Druck STL kostenlos, LED Buchstabenlampe Generator, Name als 3D Lampe drucken, 3D Lightbox STL Konfigurator"
     />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <meta name="theme-color" content="#0f172a" />
     <link rel="canonical" href="https://glowstl.de/" />
     <link rel="alternate" hreflang="de" href="https://glowstl.de/" />
-    <link rel="alternate" hreflang="en" href="https://glowstl.de/" />
+    <link rel="alternate" hreflang="en" href="https://glowstl.de/en/" />
     <link rel="alternate" hreflang="x-default" href="https://glowstl.de/" />
     <link rel="manifest" href="/site.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3" sizes="any" />
     <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png?v=3" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
 
+    <!-- Critical First-Paint Lock: Keeps 3D Studio 100vh from frame 0 so below-the-fold never flashes -->
+    <style>
+      html, body { margin: 0; padding: 0; background: #f8fafc; }
+      @media (prefers-color-scheme: dark) { html, body { background: #0f1522; } }
+      #root { height: 100vh; height: 100dvh; width: 100%; overflow: hidden; }
+    </style>
+    <link rel="stylesheet" href="/seo-guide.css" />
+
     <!-- Open Graph / Social Sharing -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="GlowSTL" />
     <meta property="og:url" content="https://glowstl.de/" />
-    <meta
-      property="og:title"
-      content="GlowSTL — Free 3D Printable LED Name Lamp &amp; Sign STL Generator"
-    />
+    <meta property="og:title" content="GlowSTL: 3D-Druck Leuchtschild &amp; Name STL kostenlos" />
     <meta
       property="og:description"
-      content="Erstelle in Sekunden druckfertige 3D-LED-Namenslampen &amp; Leuchtschilder inkl. Kabelkanälen, Klebetaschen, Wandhaltern &amp; Diffusor-Deckeln. Kostenlos, Open Source &amp; 100 % lokal im Browser."
+      content="Kostenloser 3D-Druck Generator für LED-Namenslampen &amp; Leuchtschilder als STL: Klebetaschen, Kabelkanäle &amp; Wandhalter direkt im Browser."
     />
     <meta property="og:image" content="https://glowstl.de/og-preview.png" />
     <meta property="og:image:width" content="1200" />
@@ -43,21 +48,24 @@
 
     <!-- Twitter / X Card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta
-      name="twitter:title"
-      content="GlowSTL — Kostenloser 3D-LED-Namenslampen &amp; STL-Generator"
-    />
+    <meta name="twitter:title" content="GlowSTL: 3D-Druck Leuchtschild &amp; Name STL kostenlos" />
     <meta
       name="twitter:description"
-      content="Vollautomatischer 3D-Druck-Generator für mehrteilige LED-Namenslampen, Symbole &amp; Logos (.STL / .ZIP) direkt im Browser."
+      content="Kostenloser 3D-Druck Generator für LED-Namenslampen &amp; Leuchtschilder als STL direkt im Browser."
     />
     <meta name="twitter:image" content="https://glowstl.de/og-preview.png" />
 
-    <!-- Schema.org Structured Data (WebApplication + FAQPage) for Rich Search Snippets -->
+    <!-- Schema.org Structured Data -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "GlowSTL",
+            "url": "https://glowstl.de/",
+            "inLanguage": ["de", "en"]
+          },
           {
             "@type": "WebApplication",
             "name": "GlowSTL",
@@ -67,7 +75,13 @@
             "inLanguage": ["de", "en"],
             "isAccessibleForFree": true,
             "license": "https://opensource.org/licenses/MIT",
-            "description": "Free open-source browser configurator that generates watertight 3D-printable STL & ZIP files for modular LED name lamps, illuminated letters, icons, and logos with automatic cable channels, glue pockets, numbering, and keyhole wall mounts.",
+            "image": "https://glowstl.de/og-preview.png",
+            "author": {
+              "@type": "Person",
+              "name": "David Dubinski",
+              "url": "https://david-dubinski.de"
+            },
+            "description": "Kostenloser Open-Source 3D-Druck Generator im Browser für wasserdichte LED-Namenslampen, Buchstabenlampen und Leuchtschilder als STL & ZIP.",
             "offers": {
               "@type": "Offer",
               "price": "0",
@@ -79,26 +93,26 @@
             "mainEntity": [
               {
                 "@type": "Question",
-                "name": "Wie erstelle ich kostenlos eine 3D-gedruckte LED-Namenslampe ohne CAD-Vorkenntnisse?",
+                "name": "Wie erstelle ich kostenlos eine 3D-Druck LED-Namenslampe oder ein Leuchtschild?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Gib deinen Wunschnamen auf GlowSTL ein und wähle eine der 20 freien Schriftarten. Der Generator berechnet automatisch einzeln druckbare Buchstaben-Gehäuse und passende weiße Leucht-Deckel inklusive Klebetaschen, 1,5 mm erhöhten LED-Kanälen, Positionsnummern und Schlüsselloch-Wandaufhängungen als fertiges ZIP-Paket."
+                  "text": "Gib deinen Wunschnamen auf GlowSTL ein und wähle eine der 20 integrierten freien Schriften. Der Generator berechnet automatisch druckfertige Buchstaben-Gehäuse und 0,4 mm Leucht-Deckel als STL- und ZIP-Paket."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Werden hochgeladene Bilder, SVGs oder Schriftarten auf einem Server gespeichert?",
+                "name": "Passen lange Namen auf ein 256 × 256 mm Standard-Druckbett?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Nein. Alle Berechnungen finden zu 100 Prozent lokal im Browser auf deinem Gerät statt. Eigene PNG/JPG-Bilder, SVGs und Font-Dateien verlassen deinen Computer zu keinem Zeitpunkt."
+                  "text": "Ja. Jeder Buchstabe wird als eigenes, mittig auf (0,0) zentriertes STL-Modul exportiert und über präzise Klebetaschen verbunden."
                 }
               },
               {
                 "@type": "Question",
-                "name": "How do I 3D print a multi-letter LED name lamp?",
+                "name": "Werden hochgeladene Bilder, SVGs oder Schriftarten auf einen Server übertragen?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Download the generated ZIP set: print the letter housings in your chosen color (PETG or PLA, 0.20 mm layer height, no supports needed) and print the 0.4 mm snap-in diffuser covers in matte white. Glue the interlocking letters together, thread a 5V USB COB LED strip through the pre-cut channels, and snap the covers on."
+                  "text": "Nein. Alle Berechnungen laufen zu 100 Prozent lokal in deinem Browser."
                 }
               }
             ]
@@ -109,20 +123,151 @@
   </head>
   <body>
     <div id="root"></div>
-    <noscript>
-      <main style="max-width: 720px; margin: 40px auto; padding: 20px; font-family: sans-serif">
-        <h1>GlowSTL — Kostenloser 3D-LED-Namenslampen &amp; STL-Generator</h1>
-        <p>
-          Erzeuge kostenlos druckfertige STL-Dateien für zweiteilige 3D-LED-Namenslampen,
-          Buchstabenlampen, Symbole und Logos (Gehäuse + weißer Diffusor-Deckel) inklusive
-          automatischer Kabelkanäle, Klebetaschen und Wandaufhängungen direkt im Browser.
-        </p>
-        <p>
-          Free open-source 3D printable LED name lamp &amp; lightbox sign STL generator. Please
-          enable JavaScript to run the interactive WebGL 3D configurator.
-        </p>
-      </main>
-    </noscript>
+
+    <!-- Ruhiger, luftiger Überblick unterhalb des 100vh-Konfigurators -->
+    <section id="ratgeber" class="seo-guide-section" aria-labelledby="seo-main-heading">
+      <div class="seo-guide-inner">
+        <header class="ed-hero">
+          <span class="ed-eyebrow">GlowSTL · Open Source im Browser</span>
+          <h1 id="seo-main-heading">3D-Druck Leuchtschild &amp; Name kostenlos als STL erstellen</h1>
+          <p class="ed-lead">
+            Entwirf zweiteilige <strong>LED-Namenslampen</strong>, Symbole und Logos ohne
+            CAD-Vorkenntnisse — druckfertig mit Klebetaschen, LED-Kanälen und waagerechter
+            Wandhalterung.
+          </p>
+          <div class="ed-actions">
+            <a href="#root" class="ed-btn-primary">↑ Zum 3D-Konfigurator</a>
+            <a href="/anleitung/" class="ed-btn-ghost">Druck- &amp; Bauanleitung</a>
+            <a href="/vorlagen/" class="ed-btn-ghost">Vorlagen &amp; Schriften</a>
+          </div>
+        </header>
+
+        <div class="ed-steps-grid">
+          <div class="ed-step">
+            <span class="ed-step-num">01 · MOTIV</span>
+            <h3>Name, Symbol oder eigenes Logo</h3>
+            <p>
+              Wähle aus 20 kommerziell freien Schriften, 20 Vektorsymbolen oder lade ein eigenes
+              PNG-, JPG- bzw. SVG-Motiv lokal im Browser.
+            </p>
+            <a href="/vorlagen/">Alle 20 Schriften &amp; Vorlagen →</a>
+          </div>
+
+          <div class="ed-step">
+            <span class="ed-step-num">02 · AUFBAU</span>
+            <h3>Automatische Kanäle &amp; Taschen</h3>
+            <p>
+              Passgenaue 0,15 mm Klebetaschen, 1,5 mm erhöhte 5V-LED-Durchführungen und
+              Boden-Zahlen (1–N) werden vollautomatisch erzeugt.
+            </p>
+          </div>
+
+          <div class="ed-step">
+            <span class="ed-step-num">03 · EXPORT</span>
+            <h3>Stützfreies STL- &amp; ZIP-Paket</h3>
+            <p>
+              Alle farbigen Gehäuse und 0,4 mm weißen Diffusor-Deckel liegen plan auf Z = 0 für
+              einen sauberen <strong>3D-Druck</strong> ohne Stützstruktur.
+            </p>
+            <a href="/anleitung/">Slicer-Werte &amp; Montage →</a>
+          </div>
+        </div>
+
+        <div class="ed-visual-grid">
+          <article class="ed-visual-card">
+            <h2>Gehäuse &amp; 0,4 mm Diffusor-Deckel</h2>
+            <p>
+              Das Gehäuse aus PETG oder PLA besitzt eine feine Innenstufe, auf der der mattweiße
+              Leucht-Deckel bündig einrastet und das LED-Licht weich streut.
+            </p>
+            <figure class="ed-figure">
+              <img
+                src="/images/3d-druck-led-namenslampe-leuchtschild-stl-kostenlos.svg"
+                width="640"
+                height="260"
+                alt="3D Druck LED Namenslampe und Leuchtschild STL kostenlos: Gehäuse und Diffusor-Deckel"
+                title="3D-Druck Leuchtschild &amp; Name STL Aufbau kostenlos"
+              />
+            </figure>
+          </article>
+
+          <article class="ed-visual-card">
+            <h2>Steck-Buchstaben für jedes Druckbett</h2>
+            <p>
+              Jeder Buchstabe passt einzeln auf ein 256 × 256 mm Druckbett. Rückseitige
+              Schlüsselloch-Ösen liegen exakt auf einer Linie für die Wasserwaage.
+            </p>
+            <figure class="ed-figure">
+              <img
+                src="/images/3d-druck-name-leuchtschild-wandhalterung-stl.svg"
+                width="640"
+                height="260"
+                alt="Name als 3D Druck Leuchtschild STL mit Klebetaschen, LED-Kanal und Wandhalterung"
+                title="Modulare Name-STL Steck-Buchstaben mit Wandaufhängung"
+              />
+            </figure>
+          </article>
+        </div>
+
+        <div class="ed-section-block">
+          <h2>Häufige Fragen</h2>
+          <div class="ed-accordion-list">
+            <details class="ed-accordion">
+              <summary>Welche Slicer-Einstellungen eignen sich für Gehäuse und Leucht-Deckel?</summary>
+              <p>
+                Drucke die farbigen Gehäuse in PETG oder PLA mit 0,20 mm Schichthöhe, 2 bis 3
+                Wandlinien und 15 % Füllung komplett ohne Support. Für die weißen Leucht-Deckel
+                sorgt mattes Weiß für eine gleichmäßige Lichtfläche ohne sichtbare LED-Punkte. Mehr
+                dazu in der <a href="/anleitung/">Druck- &amp; Montage-Anleitung</a>.
+              </p>
+            </details>
+
+            <details class="ed-accordion">
+              <summary>Welcher LED-Streifen passt in die vorbereiteten Kanäle?</summary>
+              <p>
+                Ideal sind flexible 5V-USB-COB-LED-Bänder (8 mm Breite, Schutzkleinspannung SELV mit
+                geringer Wärmeentwicklung). Sie gleiten knickfrei durch die 1,5 mm erhöhten
+                Verbindungskanäle von Buchstabe zu Buchstabe.
+              </p>
+            </details>
+
+            <details class="ed-accordion">
+              <summary>Bleiben eigene Bilder, SVGs und Schriftdateien privat?</summary>
+              <p>
+                Ja. Sämtliche 2D-Konturen und wasserdichten <strong>STL-Dateien</strong> werden zu
+                100 Prozent lokal im Arbeitsspeicher deines Browsers berechnet. Keine Datei verlässt
+                dein Gerät, und der Download bleibt dauerhaft <strong>kostenlos</strong>.
+              </p>
+            </details>
+
+            <details class="ed-accordion">
+              <summary>Kann ich auch Symbole oder eigene Logos als Lightbox drucken?</summary>
+              <p>
+                Neben dem Text-Modus kannst du direkt im <a href="/?mode=svg">Symbol-Modus</a> eines
+                von 20 fertigen Motiven wählen oder im <a href="/?mode=image">Bild-Modus</a>
+                kontrastreiche PNG-, JPG- und SVG-Grafiken als geschlossenes Leuchtschild
+                vektorisieren.
+              </p>
+            </details>
+          </div>
+        </div>
+
+        <footer class="ed-footer">
+          <span>GlowSTL · Open Source von David Dubinski</span>
+          <div class="ed-footer-links">
+            <a href="#root">↑ 3D-Studio</a>
+            <a href="/anleitung/">Anleitung</a>
+            <a href="/vorlagen/">Vorlagen</a>
+            <a href="/en/" hreflang="en">English</a>
+            <a href="/?legal=impressum" rel="nofollow">Impressum</a>
+            <a href="/?legal=privacy" rel="nofollow">Datenschutz</a>
+            <a href="/FONT_LICENSES.txt">Schriftlizenzen</a>
+            <a href="https://github.com/BrotherOO/GlowSTL" target="_blank" rel="noopener noreferrer">GitHub</a>
+          </div>
+        </footer>
+      </div>
+    </section>
+
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

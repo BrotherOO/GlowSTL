@@ -1,13 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "cleanUrls": true,
-  "trailingSlash": false,
-  "rewrites": [
-    {
-      "source": "/((?!_vercel/|assets/|favicon|apple-touch-icon|og-preview|logo|robots\\.txt|sitemap\\.xml|site\\.webmanifest|FONT_LICENSES\\.txt).*)",
-      "destination": "/index.html"
-    }
-  ],
   "headers": [
     {
       "source": "/(.*)",

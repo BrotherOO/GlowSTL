@@ -5,6 +5,12 @@ export type Lang = 'de' | 'en';
 const STORAGE_KEY = 'glowstl_lang';
 
 export function detectInitialLang(): Lang {
+  if (typeof document !== 'undefined') {
+    // Dedicated /en/ route always boots in English unless manually toggled in-session
+    if (document.documentElement.dataset?.defaultLang === 'en') {
+      return 'en';
+    }
+  }
   if (typeof window === 'undefined') return 'de';
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
@@ -12,18 +18,26 @@ export function detectInitialLang(): Lang {
   } catch {
     // Ignore storage errors in strict privacy browsers
   }
+  // Canonical German root (/) defaults to 'de' so headless crawlers (en-US) never flip DE title/lang
+  if (typeof document !== 'undefined' && document.documentElement.dataset?.defaultLang === 'de') {
+    return 'de';
+  }
   const nav = (window.navigator?.language || 'de').toLowerCase();
   return nav.startsWith('de') ? 'de' : 'en';
 }
 
-export function persistLang(lang: Lang): void {
+export function syncDocumentLang(lang: Lang): void {
   if (typeof document !== 'undefined') {
     document.documentElement.lang = lang;
     document.title =
       lang === 'de'
-        ? 'GlowSTL — Kostenloser 3D-Druck LED-Namenslampen & Leuchtschild Generator (STL)'
-        : 'GlowSTL — Free 3D Printable LED Name Lamp & Sign STL Generator';
+        ? 'GlowSTL: 3D-Druck Leuchtschild & Name STL kostenlos'
+        : 'Free 3D Print LED Name Lamp & Sign STL | GlowSTL';
   }
+}
+
+export function persistLang(lang: Lang): void {
+  syncDocumentLang(lang);
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(STORAGE_KEY, lang);
@@ -59,9 +73,9 @@ export function getSafetyErrorMessage(
     case 'blocked_symbol':
       return 'Verbotene oder verfassungsfeindliche Symbole (§ 86a StGB) sind in diesem Generator strikt gesperrt.';
     case 'file_too_large':
-      return 'Die Datei überschreitet die maximal erlaubte Dateigröße.';
+      return 'Die Datei überschreitet die maximal zulässige Dateigröße.';
     case 'unsafe_svg':
-      return 'Die SVG-Datei enthält unerlaubte Skripte, externe Verweise oder zu viele Elemente.';
+      return 'Die SVG-Datei enthält unzulässige Skripte, externe Verweise oder zu viele Knoten.';
     case 'invalid_file':
     default:
       return 'Ungültiges oder nicht unterstütztes Dateiformat.';

@@ -28,6 +28,7 @@ import {
   Package,
   RotateCcw,
   Shapes,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   Type,
@@ -43,7 +44,7 @@ import { Preview3D } from './components/Preview3D';
 import { computeSignSlabs, normalizeInputContours } from './geometry/clipperOps';
 import { buildMeshFromSlabs, exportBinarySTL } from './geometry/mesher';
 import { buildModularTextSign } from './geometry/modularSign';
-import { detectInitialLang, getSafetyErrorMessage, persistLang, type Lang } from './i18n';
+import { detectInitialLang, getSafetyErrorMessage, persistLang, syncDocumentLang, type Lang } from './i18n';
 import {
   checkRegionsSafety,
   checkTextSafety,
@@ -178,7 +179,13 @@ export default function App() {
   const isDE = lang === 'de';
 
   useEffect(() => {
-    persistLang(lang);
+    syncDocumentLang(lang);
+  }, [lang]);
+
+  const handleToggleLang = useCallback(() => {
+    const next: Lang = lang === 'de' ? 'en' : 'de';
+    setLang(next);
+    persistLang(next);
   }, [lang]);
 
   // Auto-launch the 9-step guided tutorial once for first-time visitors
@@ -271,6 +278,61 @@ export default function App() {
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [draggingOver, setDraggingOver] = useState(false);
+  const [copiedShareLink, setCopiedShareLink] = useState(false);
+
+  // Support template deep-links from /vorlagen/ & SEO guide (?mode=svg&preset=heart, ?mode=image, ?font=bungee)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const qMode = sp.get('mode');
+    const qPreset = sp.get('preset');
+    const qFont = sp.get('font');
+    const qLegal = sp.get('legal');
+
+    if (qMode === 'svg' || qMode === 'image' || qMode === 'text') {
+      setInputMode(qMode);
+    }
+    if (qPreset) {
+      const foundPreset = SVG_PRESETS.find((p) => p.id === qPreset);
+      if (foundPreset) {
+        setInputMode('svg');
+        setActivePresetId(foundPreset.id);
+        setSvgContent(foundPreset.svg);
+        setSvgName(foundPreset.name);
+      }
+    }
+    if (qFont && BUILTIN_FONTS.some((f) => f.id === qFont)) {
+      setSelectedFontId(qFont);
+    }
+    if (qLegal === 'impressum' || qLegal === 'privacy' || qLegal === 'licenses') {
+      setLegalModalTab(qLegal);
+    }
+  }, []);
+
+  const handleNativeShare = useCallback(async () => {
+    const shareUrl = SITE_CONFIG.siteUrl;
+    const shareTitle =
+      lang === 'de'
+        ? 'GlowSTL — Kostenloser 3D-Druck Leuchtschild & Namenslampen Generator'
+        : 'GlowSTL — Free 3D Printable LED Name Lamp & Sign STL Generator';
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: shareTitle, url: shareUrl });
+        return;
+      } catch {
+        // User cancelled or share failed — fall back to clipboard
+      }
+    }
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        setCopiedShareLink(true);
+        window.setTimeout(() => setCopiedShareLink(false), 2200);
+      } catch {
+        // Ignore clipboard errors
+      }
+    }
+  }, [lang]);
 
   const fontInputRef = useRef<HTMLInputElement>(null);
   const svgInputRef = useRef<HTMLInputElement>(null);
@@ -1183,7 +1245,7 @@ export default function App() {
             <button
               type="button"
               className="quiet-pill-btn"
-              onClick={() => setLang(isDE ? 'en' : 'de')}
+              onClick={handleToggleLang}
               title={isDE ? 'Switch language to English' : 'Sprache auf Deutsch wechseln'}
             >
               <Globe size={14} />
@@ -1416,7 +1478,7 @@ export default function App() {
           {step === 1 && (
             <div className="step-section">
               <header className="section-header">
-                <h1>{isDE ? 'Dein Motiv' : 'Your Design'}</h1>
+                <h2>{isDE ? 'Dein Motiv' : 'Your Design'}</h2>
                 <p>
                   {isDE
                     ? 'Gib einen Namen ein oder nutze ein fertiges Symbol bzw. eigenes Bild.'
@@ -1979,7 +2041,7 @@ export default function App() {
           {step === 2 && (
             <div className="step-section">
               <header className="section-header">
-                <h1>{isDE ? 'Aufbau & Montage' : 'Structure & Mounting'}</h1>
+                <h2>{isDE ? 'Aufbau & Montage' : 'Structure & Mounting'}</h2>
                 <p>
                   {isDE
                     ? 'Alles für Kabelkanäle, Klebestellen und Wandhalterung wird vollautomatisch berechnet.'
@@ -2705,7 +2767,7 @@ export default function App() {
           {step === 3 && (
             <div className="step-section">
               <header className="section-header">
-                <h1>{isDE ? 'Druckfertiger Export' : 'Print-Ready Export'}</h1>
+                <h2>{isDE ? 'Druckfertiger Export' : 'Print-Ready Export'}</h2>
                 <p>
                   {modularParts && modularParts.length > 0
                     ? isDE
@@ -3089,6 +3151,21 @@ export default function App() {
           )}
 
           <div className="legal-footer-bar" aria-label={isDE ? 'Rechtliches & Open Source' : 'Legal & Open Source'}>
+            <a href="#ratgeber">{isDE ? 'Ratgeber ↓' : 'Guide ↓'}</a>
+            <span>·</span>
+            <button type="button" onClick={handleNativeShare}>
+              <Share2 size={11} />
+              <span>
+                {copiedShareLink
+                  ? isDE
+                    ? 'Link kopiert ✓'
+                    : 'Link copied ✓'
+                  : isDE
+                    ? 'Teilen'
+                    : 'Share'}
+              </span>
+            </button>
+            <span>·</span>
             <button type="button" onClick={() => setLegalModalTab('impressum')}>
               {isDE ? 'Impressum' : 'Legal Notice'}
             </button>

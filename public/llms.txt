@@ -1,0 +1,17 @@
+# GlowSTL — Free 3D Printable LED Name Lamp & Lightbox Sign STL Generator
+
+> GlowSTL (https://glowstl.de) is a free, open-source, 100% client-side 3D CAD web application that generates support-free, watertight binary `.stl` and `.zip` files for two-part 3D-printed LED name lamps, channel letters, icons, and custom logos right in the browser without sign-up or cloud uploads.
+
+## Key Capabilities
+- **Modular Interlocking Channel Letters:** Splits multi-letter names into individual print-bed-friendly modules centered at `(0, 0)` on `Z = 0` with `0.15 mm` clearance glue pockets, embossed sequence numbers (`1..N`), `1.5 mm` elevated internal 5V LED strip tunnels, flat shelf alignment, and spirit-level horizontally aligned keyhole wall mounts.
+- **Two-Part Snap-Fit Housing + Diffuser System:** Exports colored outer housings (PETG/PLA, `0.20 mm` layer height, zero supports) and `0.4 mm` matte-white snap-in LED diffuser covers.
+- **20 Bundled Commercial-Free Fonts + Custom Upload:** Includes 20 self-hosted open-source fonts (SIL OFL 1.1 / Apache 2.0, starting with Titan One) plus local `.ttf`, `.otf`, and `.woff` font loading.
+- **20 Vector Icons + Local Raster/SVG Lightbox Tracer:** Converts PNG, JPG, WebP, BMP, and SVG graphics into chambered 3D lightboxes locally via Marching Squares and Clipper boolean offsetting.
+- **License & Privacy:** MIT open-source code (`https://github.com/BrotherOO/GlowSTL`), zero tracking cookies, zero server uploads.
+
+## Primary Pages
+- [German 3D Configurator & Overview](https://glowstl.de/): Main interactive 3D studio (DE)
+- [English 3D Configurator & Overview](https://glowstl.de/en/): Main interactive 3D studio (EN)
+- [3D Print & 5V LED Assembly Guide (DE)](https://glowstl.de/anleitung/): Slicer settings, filament choice, gluing & LED wiring
+- [Templates, 20 Free Fonts & Logo-to-STL Guide (DE)](https://glowstl.de/vorlagen/): Use cases, font licenses & deep-link presets
+- [GitHub Repository (MIT)](https://github.com/BrotherOO/GlowSTL): Full TypeScript + Three.js + Clipper CAD source code
