@@ -40,7 +40,7 @@ import { DownloadSupportModal } from './components/DownloadSupportModal';
 import { GuidedTour, hasSeenOnboardingTour } from './components/GuidedTour';
 import { LegalModal, type LegalTab } from './components/LegalModal';
 import { Preview2D } from './components/Preview2D';
-import { Preview3D } from './components/Preview3D';
+import { Preview3D, type CustomMarker3D } from './components/Preview3D';
 import { computeSignSlabs, normalizeInputContours } from './geometry/clipperOps';
 import { buildMeshFromSlabs, exportBinarySTL } from './geometry/mesher';
 import { buildModularTextSign } from './geometry/modularSign';
@@ -61,6 +61,9 @@ import {
   type BridgeMode,
   type CableEntryMode,
   type CameraFocusRequest,
+  type ChamberTunnelPlacement,
+  type CustomCableExit,
+  type CustomCableExitStyle,
   type GeneratedSignResult,
   type ImageFillMode,
   type ImageTraceConfig,
@@ -68,9 +71,12 @@ import {
   type JoinStyle,
   type ModularConfig,
   type ModularLetterPart,
+  type PlacementMode,
   type Point2D,
   type SignParams,
+  type SingleCableEntryMode,
   type ViewMode,
+  type WallMountStyle,
 } from './types';
 import {
   BUILTIN_FONTS,
@@ -109,7 +115,7 @@ const INITIAL_MODULAR_LAMP_PARAMS: SignParams = {
   shelfWidthMm: 1.2,
   totalHeightMm: 42.0,
   baseThicknessMm: 1.0,
-  ledgeHeightMm: 26.0,
+  ledgeHeightMm: 32.0,
   coverPlateMm: 0.4,
   toleranceMm: 0.28,
   joinType: 'round',
@@ -118,6 +124,15 @@ const INITIAL_MODULAR_LAMP_PARAMS: SignParams = {
   bridgeBarHeightMm: 8.0,
   ledHoleEnabled: false,
   ledHoleDiameterMm: 6.0,
+  interChamberTunnels: true,
+  chamberTunnelHeightMm: 12.0,
+  chamberTunnelWidthMm: 10.0,
+  chamberTunnelBottomOffsetMm: 1.5,
+  chamberMinWidthMm: 10.0,
+  chamberTunnelPlacement: 'ring',
+  cableEntryMode: 'none',
+  customCableExit: null,
+  customTunnels: [],
 };
 
 const BODY_SWATCHES = [
@@ -279,6 +294,18 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [draggingOver, setDraggingOver] = useState(false);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
+  const [placementMode, setPlacementMode] = useState<PlacementMode>(null);
+  const [customExitStyle, setCustomExitStyle] = useState<CustomCableExitStyle>('backHole');
+  const [customExitSizeMm, setCustomExitSizeMm] = useState(8.0);
+
+  useEffect(() => {
+    if (!placementMode || typeof window === 'undefined') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPlacementMode(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [placementMode]);
 
   // Support template deep-links from /vorlagen/ & SEO guide (?mode=svg&preset=heart, ?mode=image, ?font=bungee)
   useEffect(() => {
@@ -291,6 +318,9 @@ export default function App() {
 
     if (qMode === 'svg' || qMode === 'image' || qMode === 'text') {
       setInputMode(qMode);
+      if (qMode !== 'text') {
+        setParams((p) => ({ ...p, outerWallMm: 3.0 }));
+      }
     }
     if (qPreset) {
       const foundPreset = SVG_PRESETS.find((p) => p.id === qPreset);
@@ -299,6 +329,7 @@ export default function App() {
         setActivePresetId(foundPreset.id);
         setSvgContent(foundPreset.svg);
         setSvgName(foundPreset.name);
+        setParams((p) => ({ ...p, outerWallMm: 3.0 }));
       }
     }
     if (qFont && BUILTIN_FONTS.some((f) => f.id === qFont)) {
@@ -440,6 +471,16 @@ export default function App() {
         setActivePresetId(null);
         setSvgContent(text);
         setSvgName(file.name.replace(/\.svg$/i, ''));
+        setParams((p) => ({
+          ...p,
+          targetHeightMm: 175,
+          totalHeightMm: 50,
+          ledgeHeightMm: 40,
+          customCableExit: null,
+          customTunnels: [],
+          outerWallMm: p.outerWallMm === 5.5 ? 3.0 : p.outerWallMm,
+        }));
+        setPlacementMode(null);
         setInputMode('svg');
         setStep(1);
         setReframeKey((k) => k + 1);
@@ -465,6 +506,16 @@ export default function App() {
         const img = await loadImageElement(url);
         setImageElement(img);
         setImageFileName(file.name.replace(/\.[^.]+$/, ''));
+        setParams((p) => ({
+          ...p,
+          targetHeightMm: 175,
+          totalHeightMm: 50,
+          ledgeHeightMm: 40,
+          customCableExit: null,
+          customTunnels: [],
+          outerWallMm: p.outerWallMm === 5.5 ? 3.0 : p.outerWallMm,
+        }));
+        setPlacementMode(null);
         setInputMode('image');
         setStep(1);
         setReframeKey((k) => k + 1);
@@ -546,7 +597,13 @@ export default function App() {
         if (!s.activeFont || !s.textValue.trim()) {
           return { signResult: null, vectorError: null };
         }
-        const res = buildModularTextSign(s.activeFont, s.textValue, s.params, s.modularConfig);
+        const res = buildModularTextSign(
+          s.activeFont,
+          s.textValue,
+          s.params,
+          s.modularConfig,
+          s.lang
+        );
         return { signResult: res, vectorError: null };
       }
 
@@ -596,8 +653,8 @@ export default function App() {
         regions,
         s.params,
         s.inputMode === 'image'
-          ? { fillMode: s.imageConfig.fillMode, inkBoldMm: s.imageConfig.inkBoldMm }
-          : { fillMode: 'cutout' }
+          ? { fillMode: s.imageConfig.fillMode, inkBoldMm: s.imageConfig.inkBoldMm, lang: s.lang }
+          : { fillMode: 'cutout', lang: s.lang }
       );
       const bodyMesh = buildMeshFromSlabs(slabs.bodySlabs);
       const coverMesh = buildMeshFromSlabs(slabs.coverSlabs);
@@ -613,7 +670,12 @@ export default function App() {
     } catch (err) {
       return {
         signResult: null,
-        vectorError: err instanceof Error ? err.message : 'Fehler bei der 3D-Berechnung',
+        vectorError:
+          err instanceof Error
+            ? err.message
+            : s.lang === 'de'
+              ? 'Fehler bei der 3D-Berechnung'
+              : 'Error computing 3D geometry',
       };
     }
   }, [deferredCalcState]);
@@ -722,12 +784,12 @@ export default function App() {
           worldOffset: [118, 56, 74],
           highlightPoints: [[entry.x, entry.y, entry.z]],
         });
-      } else if (entry.side === 'back') {
+      } else if (entry.side === 'back' || entry.side === 'custom') {
         activateSpotFocus({
           id: seq,
-          target: [entry.x, entry.y, 0],
-          worldOffset: [-24, -142, 58],
-          highlightPoints: [[entry.x, entry.y, 0]],
+          target: [entry.x, entry.y, entry.z],
+          worldOffset: entry.side === 'back' ? [-24, -142, 58] : [0, -130, 80],
+          highlightPoints: [[entry.x, entry.y, entry.z]],
         });
       }
       return;
@@ -1086,7 +1148,7 @@ export default function App() {
           targetHeightMm: 90,
           outerWallMm: 4.6,
           totalHeightMm: 36,
-          ledgeHeightMm: 22,
+          ledgeHeightMm: 26,
         });
       } else if (preset === 'medium') {
         setParams({
@@ -1094,7 +1156,7 @@ export default function App() {
           targetHeightMm: 120,
           outerWallMm: 5.5,
           totalHeightMm: 42,
-          ledgeHeightMm: 26,
+          ledgeHeightMm: 32,
         });
       } else {
         setParams({
@@ -1102,7 +1164,7 @@ export default function App() {
           targetHeightMm: 150,
           outerWallMm: 6.5,
           totalHeightMm: 48,
-          ledgeHeightMm: 30,
+          ledgeHeightMm: 38,
         });
       }
     } else {
@@ -1110,29 +1172,55 @@ export default function App() {
         setParams({
           ...params,
           targetHeightMm: 65,
-          outerWallMm: 4.0,
+          outerWallMm: 3.0,
           totalHeightMm: 35,
-          ledgeHeightMm: 22,
+          ledgeHeightMm: 25,
         });
       } else if (preset === 'medium') {
         setParams({
           ...params,
           targetHeightMm: 120,
-          outerWallMm: 6.0,
+          outerWallMm: 3.0,
           totalHeightMm: 42,
-          ledgeHeightMm: 26,
+          ledgeHeightMm: 32,
         });
       } else {
         setParams({
           ...params,
           targetHeightMm: 175,
-          outerWallMm: 7.5,
+          outerWallMm: 3.0,
           totalHeightMm: 50,
-          ledgeHeightMm: 30,
+          ledgeHeightMm: 40,
         });
       }
     }
     setReframeKey((k) => k + 1);
+  };
+
+  const handleTotalHeightChange = (nextTotalRaw: number) => {
+    const nextTotal = Math.max(20, Math.min(80, Math.round(nextTotalRaw)));
+    setParams((prev) => {
+      const currentCoverDepth = Math.max(2, Math.round(prev.totalHeightMm - prev.ledgeHeightMm));
+      const minLedge = Math.min(nextTotal - 2, Math.max(10, Math.round(prev.baseThicknessMm + 9)));
+      const maxLedge = Math.max(minLedge, nextTotal - 2);
+      const nextLedge = Math.max(minLedge, Math.min(maxLedge, nextTotal - currentCoverDepth));
+      return {
+        ...prev,
+        totalHeightMm: nextTotal,
+        ledgeHeightMm: nextLedge,
+      };
+    });
+  };
+
+  const handleCoverDepthChange = (nextCoverDepthRaw: number) => {
+    setParams((prev) => {
+      const maxCover = Math.max(2, prev.totalHeightMm - Math.max(10, Math.round(prev.baseThicknessMm + 9)));
+      const clampedCover = Math.max(2, Math.min(maxCover, Math.round(nextCoverDepthRaw)));
+      return {
+        ...prev,
+        ledgeHeightMm: prev.totalHeightMm - clampedCover,
+      };
+    });
   };
 
   const bodyDim = signResult?.bodyMesh.triangleCount
@@ -1184,6 +1272,180 @@ export default function App() {
     const nextHeight = Math.max(35, Math.floor(params.targetHeightMm * ratio));
     setParams({ ...params, targetHeightMm: nextHeight });
     setReframeKey((k) => k + 1);
+  };
+
+  const togglePlacementMode = useCallback(
+    (nextMode: Exclude<PlacementMode, null>) => {
+      setPlacementMode((prev) => {
+        if (prev === nextMode) return null;
+        setStageTab('3d');
+        if (viewMode === 'assembled' || viewMode === 'coverOnly' || viewMode === 'printBed') {
+          setViewMode('inspect');
+        }
+        return nextMode;
+      });
+    },
+    [viewMode]
+  );
+
+  const handleSurfacePick = useCallback(
+    (cadPt: { x: number; y: number; z: number }) => {
+      const rx = Math.round(cadPt.x * 100) / 100;
+      const ry = Math.round(cadPt.y * 100) / 100;
+
+      if (placementMode === 'cableBack' || placementMode === 'cableSide') {
+        const style: CustomCableExitStyle =
+          placementMode === 'cableBack' ? 'backHole' : 'sideSlot';
+        setCustomExitStyle(style);
+        if (isModularActive) {
+          setModularConfig((prev) => ({
+            ...prev,
+            cableEntry: 'custom',
+            customCableExit: { style, x: rx, y: ry, sizeMm: customExitSizeMm },
+          }));
+        } else {
+          setParams((prev) => ({
+            ...prev,
+            cableEntryMode: 'custom',
+            ledHoleEnabled: false,
+            customCableExit: { style, x: rx, y: ry, sizeMm: customExitSizeMm },
+          }));
+        }
+        setPlacementMode(null);
+      } else if (placementMode === 'customTunnel') {
+        const wMm = params.chamberTunnelWidthMm ?? 10.0;
+        setParams((prev) => ({
+          ...prev,
+          customTunnels: [...(prev.customTunnels ?? []), { x: rx, y: ry, widthMm: wMm }],
+        }));
+      }
+    },
+    [
+      customExitSizeMm,
+      isModularActive,
+      params.chamberTunnelWidthMm,
+      placementMode,
+    ]
+  );
+
+  const customMarkers = useMemo<CustomMarker3D[]>(() => {
+    const markers: CustomMarker3D[] = [];
+    const tunnelMidZ =
+      (params.chamberTunnelBottomOffsetMm ?? 1.5) + (params.chamberTunnelHeightMm ?? 12.0) * 0.5;
+
+    if (isModularActive) {
+      if (modularConfig.cableEntry === 'custom' && modularConfig.customCableExit) {
+        const lm = signResult?.debug.landmarks?.cableEntry;
+        const ex = modularConfig.customCableExit;
+        markers.push({
+          x: lm?.x ?? ex.x,
+          y: lm?.y ?? ex.y,
+          z: ex.style === 'backHole' ? 0 : lm?.z ?? tunnelMidZ,
+          color: '#38bdf8',
+        });
+      }
+      return markers;
+    }
+
+    if (params.cableEntryMode === 'custom' && params.customCableExit) {
+      const lm = signResult?.debug.landmarks?.cableEntry;
+      const ex = params.customCableExit;
+      markers.push({
+        x: lm?.x ?? ex.x,
+        y: lm?.y ?? ex.y,
+        z: ex.style === 'backHole' ? 0 : lm?.z ?? tunnelMidZ,
+        color: '#38bdf8',
+      });
+    }
+
+    for (const ct of params.customTunnels ?? []) {
+      markers.push({ x: ct.x, y: ct.y, z: tunnelMidZ, color: '#10b981' });
+    }
+    return markers;
+  }, [
+    isModularActive,
+    modularConfig.cableEntry,
+    modularConfig.customCableExit,
+    params.cableEntryMode,
+    params.customCableExit,
+    params.customTunnels,
+    params.chamberTunnelBottomOffsetMm,
+    params.chamberTunnelHeightMm,
+    signResult?.debug.landmarks?.cableEntry,
+  ]);
+
+  const renderCustomExitSubpanel = (
+    currentExit: CustomCableExit | null | undefined,
+    updateExit: (updater: (prev: CustomCableExit | null | undefined) => CustomCableExit | null) => void
+  ) => {
+    const activeStyle = currentExit?.style ?? customExitStyle;
+    const activeSize = currentExit?.sizeMm ?? customExitSizeMm;
+    const isPickingExit = placementMode === 'cableBack' || placementMode === 'cableSide';
+
+    return (
+      <div className="subpanel-card">
+        <div className="preset-row-2">
+          {(
+            [
+              ['backHole', isDE ? 'Rückwand-Loch' : 'Backplate Hole'],
+              ['sideSlot', isDE ? 'Seitenwand-Nut' : 'Side Wall Slot'],
+            ] as [CustomCableExitStyle, string][]
+          ).map(([st, lbl]) => (
+            <button
+              key={st}
+              type="button"
+              className={`choice-pill ${activeStyle === st ? 'active' : ''}`}
+              onClick={() => {
+                setCustomExitStyle(st);
+                updateExit((prev) => (prev ? { ...prev, style: st } : null));
+                togglePlacementMode(st === 'sideSlot' ? 'cableSide' : 'cableBack');
+              }}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+        <div className="field-group">
+          <div className="label-row">
+            <label className="field-label-sm">
+              {isDE ? 'Öffnung / Breite' : 'Hole / Slot Size'}
+            </label>
+            <span className="subtle-meta">{activeSize.toFixed(1)} mm</span>
+          </div>
+          <input
+            type="range"
+            min={5}
+            max={14}
+            step={0.5}
+            value={activeSize}
+            onChange={(e) => {
+              const sz = Number(e.target.value);
+              setCustomExitSizeMm(sz);
+              updateExit((prev) => (prev ? { ...prev, sizeMm: sz } : null));
+            }}
+          />
+        </div>
+        <button
+          type="button"
+          className={`secondary-action-btn ${isPickingExit ? 'is-active' : ''}`}
+          onClick={() =>
+            togglePlacementMode(activeStyle === 'sideSlot' ? 'cableSide' : 'cableBack')
+          }
+        >
+          {isPickingExit
+            ? isDE
+              ? 'Jetzt im 3D-Modell klicken…'
+              : 'Click on 3D model…'
+            : currentExit
+              ? isDE
+                ? `Neu platzieren (${currentExit.x.toFixed(0)}, ${currentExit.y.toFixed(0)} mm)`
+                : `Reposition (${currentExit.x.toFixed(0)}, ${currentExit.y.toFixed(0)} mm)`
+              : isDE
+                ? 'Im 3D-Modell platzieren'
+                : 'Place in 3D preview'}
+        </button>
+      </div>
+    );
   };
 
   const filteredFonts = useMemo(() => {
@@ -1311,6 +1573,9 @@ export default function App() {
               reframeKey={reframeKey}
               cameraRequest={cameraRequest}
               onUserInteract={handleUserCameraInteract}
+              placementMode={placementMode}
+              onSurfacePick={handleSurfacePick}
+              customMarkers={customMarkers}
             />
           ) : (
             <Preview2D debug={signResult?.debug ?? null} isDark={isDark} lang={lang} />
@@ -1323,7 +1588,28 @@ export default function App() {
           </div>
         )}
 
-        {focusedPartIndex !== null && modularParts && (
+        {placementMode && (
+          <div className="stage-focus-banner is-picking-banner">
+            <span>
+              {placementMode === 'customTunnel'
+                ? isDE
+                  ? 'Klicke im 3D-Modell auf eine Innenwand zwischen zwei Kammern für einen LED-Tunnel'
+                  : 'Click an interior dividing wall in 3D to add an LED tunnel'
+                : placementMode === 'cableBack'
+                  ? isDE
+                    ? 'Klicke im 3D-Modell auf die Rückwand / den Boden für das Kabelloch'
+                    : 'Click the backplate floor in 3D to place the cable hole'
+                  : isDE
+                    ? 'Klicke im 3D-Modell auf die gewünschte Außenwand für den seitlichen Kabelschlitz'
+                    : 'Click an outer wall in 3D to place the side cable slot'}
+            </span>
+            <button type="button" onClick={() => setPlacementMode(null)}>
+              {isDE ? 'Fertig (Esc)' : 'Done (Esc)'}
+            </button>
+          </div>
+        )}
+
+        {!placementMode && focusedPartIndex !== null && modularParts && (
           <div className="stage-focus-banner">
             <span>
               {isDE ? 'Fokus: Buchstabe' : 'Focus: Letter'}{' '}
@@ -1499,6 +1785,9 @@ export default function App() {
                   className={`seg-btn ${inputMode === 'text' ? 'active' : ''}`}
                   onClick={() => {
                     setInputMode('text');
+                    if (modularConfig.enabled) {
+                      setParams((p) => (p.outerWallMm === 3.0 ? { ...p, outerWallMm: 5.5 } : p));
+                    }
                     setReframeKey((k) => k + 1);
                   }}
                 >
@@ -1512,6 +1801,7 @@ export default function App() {
                   className={`seg-btn ${inputMode === 'svg' ? 'active' : ''}`}
                   onClick={() => {
                     setInputMode('svg');
+                    setParams((p) => (p.outerWallMm === 5.5 ? { ...p, outerWallMm: 3.0 } : p));
                     setReframeKey((k) => k + 1);
                   }}
                 >
@@ -1525,6 +1815,7 @@ export default function App() {
                   className={`seg-btn ${inputMode === 'image' ? 'active' : ''}`}
                   onClick={() => {
                     setInputMode('image');
+                    setParams((p) => (p.outerWallMm === 5.5 ? { ...p, outerWallMm: 3.0 } : p));
                     setReframeKey((k) => k + 1);
                   }}
                 >
@@ -1731,6 +2022,12 @@ export default function App() {
                               setActivePresetId(p.id);
                               setSvgContent(p.svg);
                               setSvgName(p.name);
+                              setParams((prev) => ({
+                                ...prev,
+                                customCableExit: null,
+                                customTunnels: [],
+                              }));
+                              setPlacementMode(null);
                               setErrorMsg(null);
                               setReframeKey((k) => k + 1);
                             }}
@@ -2068,7 +2365,7 @@ export default function App() {
                               targetHeightMm: 120,
                               outerWallMm: 5.5,
                               totalHeightMm: 42,
-                              ledgeHeightMm: 26,
+                              ledgeHeightMm: 32,
                             });
                           }
                           setReframeKey((k) => k + 1);
@@ -2095,9 +2392,9 @@ export default function App() {
                             setParams({
                               ...params,
                               targetHeightMm: 65,
-                              outerWallMm: 4.0,
+                              outerWallMm: 3.0,
                               totalHeightMm: 35,
-                              ledgeHeightMm: 22,
+                              ledgeHeightMm: 25,
                             });
                           }
                           setReframeKey((k) => k + 1);
@@ -2185,17 +2482,108 @@ export default function App() {
                     )}
                   </div>
 
+                  {/* Frame Depth / Housing Height (Minimum 20mm: ~1cm LED space + ~1cm cover rim) */}
+                  <div className="field-group">
+                    <div className="label-row">
+                      <label htmlFor="frame-depth-slider" className="field-label">
+                        {isDE ? 'Rahmenhöhe (Gehäusetiefe)' : 'Frame Depth (Total Height)'}
+                      </label>
+                      <span className="value-readout">{params.totalHeightMm} mm</span>
+                    </div>
+
+                    <div className="preset-row-3">
+                      {(
+                        [
+                          [24, isDE ? 'Flach · 24 mm' : 'Slim · 24 mm'],
+                          [42, isDE ? 'Standard · 42 mm' : 'Standard · 42 mm'],
+                          [55, isDE ? 'Tief · 55 mm' : 'Deep · 55 mm'],
+                        ] as [number, string][]
+                      ).map(([hVal, lbl]) => (
+                        <button
+                          key={hVal}
+                          type="button"
+                          className={`choice-pill ${params.totalHeightMm === hVal ? 'active' : ''}`}
+                          onClick={() => handleTotalHeightChange(hVal)}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+
+                    <input
+                      id="frame-depth-slider"
+                      type="range"
+                      min={20}
+                      max={80}
+                      step={1}
+                      value={params.totalHeightMm}
+                      onChange={(e) => handleTotalHeightChange(Number(e.target.value))}
+                    />
+
+                    <div className="subtle-meta">
+                      {isDE
+                        ? `LED-Raum: ${Math.max(0, params.ledgeHeightMm - params.baseThicknessMm).toFixed(0)} mm · Deckel-Tiefe: ${Math.max(2, Math.round(params.totalHeightMm - params.ledgeHeightMm))} mm`
+                        : `LED space: ${Math.max(0, params.ledgeHeightMm - params.baseThicknessMm).toFixed(0)} mm · Cover depth: ${Math.max(2, Math.round(params.totalHeightMm - params.ledgeHeightMm))} mm`}
+                    </div>
+                  </div>
+
+                  {/* Cover Depth / Insert Rim Height (Default 10mm) */}
+                  <div className="field-group">
+                    <div className="label-row">
+                      <label htmlFor="cover-depth-slider" className="field-label">
+                        {isDE ? 'Deckel-Tiefe (Deckelrand)' : 'Cover Depth'}
+                      </label>
+                      <span className="value-readout">
+                        {Math.max(2, Math.round(params.totalHeightMm - params.ledgeHeightMm))} mm
+                      </span>
+                    </div>
+
+                    <div className="preset-row-3">
+                      {(
+                        [
+                          [5, isDE ? 'Flach · 5 mm' : 'Shallow · 5 mm'],
+                          [10, isDE ? 'Standard · 10 mm' : 'Standard · 10 mm'],
+                          [15, isDE ? 'Tief · 15 mm' : 'Deep · 15 mm'],
+                        ] as [number, string][]
+                      ).map(([cVal, lbl]) => {
+                        const curCover = Math.max(2, Math.round(params.totalHeightMm - params.ledgeHeightMm));
+                        return (
+                          <button
+                            key={cVal}
+                            type="button"
+                            className={`choice-pill ${curCover === cVal ? 'active' : ''}`}
+                            onClick={() => handleCoverDepthChange(cVal)}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <input
+                      id="cover-depth-slider"
+                      type="range"
+                      min={2}
+                      max={Math.max(4, params.totalHeightMm - 10)}
+                      step={1}
+                      value={Math.max(2, Math.round(params.totalHeightMm - params.ledgeHeightMm))}
+                      onPointerDown={() => triggerFocusOnce('ledgeFit', 'ledgeFit')}
+                      onChange={(e) => handleCoverDepthChange(Number(e.target.value))}
+                    />
+                  </div>
+
                   {isModularActive && (
                     <div className="field-group">
                       <span className="field-label">
                         {isDE ? 'Kabeleingang für LED-Streifen' : 'LED Power Cable Entry'}
                       </span>
-                      <div className="preset-row-4">
+                      <div className="preset-row-wrap">
                         {(
                           [
                             ['left', isDE ? 'Links' : 'Left'],
                             ['right', isDE ? 'Rechts' : 'Right'],
                             ['back', isDE ? 'Rückwand' : 'Back'],
+                            ['custom', isDE ? 'Frei (3D-Klick)' : 'Custom (3D Click)'],
                             ['none', isDE ? 'Keiner' : 'None'],
                           ] as [CableEntryMode, string][]
                         ).map(([id, label]) => (
@@ -2206,10 +2594,16 @@ export default function App() {
                               }`}
                             onClick={() => {
                               setModularConfig({ ...modularConfig, cableEntry: id });
-                              if (id !== 'none') {
-                                triggerFocusOnce('cableEntry', 'cableEntry', () => {
-                                  if (viewMode === 'printBed') setViewMode('assembled');
-                                });
+                              if (id === 'custom') {
+                                const curStyle = modularConfig.customCableExit?.style ?? 'backHole';
+                                togglePlacementMode(curStyle === 'sideSlot' ? 'cableSide' : 'cableBack');
+                              } else {
+                                setPlacementMode(null);
+                                if (id !== 'none') {
+                                  triggerFocusOnce('cableEntry', 'cableEntry', () => {
+                                    if (viewMode === 'printBed') setViewMode('assembled');
+                                  });
+                                }
                               }
                             }}
                           >
@@ -2217,6 +2611,15 @@ export default function App() {
                           </button>
                         ))}
                       </div>
+
+                      {modularConfig.cableEntry === 'custom' &&
+                        renderCustomExitSubpanel(modularConfig.customCableExit, (updater) =>
+                          setModularConfig((prev) => ({
+                            ...prev,
+                            customCableExit: updater(prev.customCableExit),
+                          }))
+                        )}
+
                       <span className="subtle-meta">
                         {isDE
                           ? 'Verbindungskanäle zwischen allen Buchstaben werden automatisch erzeugt (Tipp: unten auf „Innenblick“ klicken).'
@@ -2291,22 +2694,58 @@ export default function App() {
                               {signResult?.debug.landmarks?.wallMounts &&
                                 signResult.debug.landmarks.wallMounts.length >= 2
                                 ? isDE
-                                  ? `Exakt auf einer Höhe ausgerichtet (Bohrabstand waagerecht: ${Math.abs(
+                                  ? `Waagerecht auf einer Höhe, mittig abseits des LED-Rands (Abstand: ${Math.abs(
                                     signResult.debug.landmarks.wallMounts[
                                       signResult.debug.landmarks.wallMounts.length - 1
                                     ].x - signResult.debug.landmarks.wallMounts[0].x
                                   ).toFixed(0)} mm)`
-                                  : `Spirit-level aligned on one height (horizontal drill spacing: ${Math.abs(
+                                  : `Level on one height, centered off the LED wall (spacing: ${Math.abs(
                                     signResult.debug.landmarks.wallMounts[
                                       signResult.debug.landmarks.wallMounts.length - 1
                                     ].x - signResult.debug.landmarks.wallMounts[0].x
                                   ).toFixed(0)} mm)`
                                 : isDE
-                                  ? 'Versenkte Schlüsselloch-Aufnahmen auf einer gemeinsamen Höhe (inkl. Innenschutzkappe)'
-                                  : 'Recessed keyhole hangers aligned at identical height'}
+                                  ? 'Auf einer Höhe ausgerichtet (mittig abseits des LED-Streifens)'
+                                  : 'Aligned at one height, kept away from perimeter LED walls'}
                             </span>
                           </div>
                         </label>
+
+                        {modularConfig.wallMountEnabled && (
+                          <div className="subpanel-card">
+                            <span className="field-label-sm">
+                              {isDE ? 'Bauart der Aufhängung' : 'Wall Mount Pocket Style'}
+                            </span>
+                            <div className="preset-row-2">
+                              {(
+                                [
+                                  ['enclosed', isDE ? 'Geschlossen (Tasche innen)' : 'Enclosed Pocket'],
+                                  ['open', isDE ? 'Offen (Flach, ohne Hubbel)' : 'Open Through-Hole'],
+                                ] as [WallMountStyle, string][]
+                              ).map(([st, lbl]) => (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  className={`choice-pill ${(modularConfig.wallMountStyle ?? 'enclosed') === st ? 'active' : ''}`}
+                                  onClick={() =>
+                                    setModularConfig({ ...modularConfig, wallMountStyle: st })
+                                  }
+                                >
+                                  {lbl}
+                                </button>
+                              ))}
+                            </div>
+                            <span className="subtle-meta">
+                              {(modularConfig.wallMountStyle ?? 'enclosed') === 'open'
+                                ? isDE
+                                  ? 'Aussparung geht komplett durch den Boden — innen komplett flach ohne Hubbel.'
+                                  : 'Cutout passes straight through backplate — 100% flat inside with zero bump.'
+                                : isDE
+                                  ? 'Geschlossene Innentasche mittig im Buchstaben — äußerer LED-Rand bleibt frei.'
+                                  : 'Enclosed pocket kept centered inside the letter so outer walls stay clear for LEDs.'}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ) : (
@@ -2352,6 +2791,212 @@ export default function App() {
                             <span>{desc}</span>
                           </button>
                         ))}
+                      </div>
+
+                      {/* Inter-Chamber LED Tunnels & Custom Cable Exit for SVG / Image Signs */}
+                      <div className="field-group" style={{ marginTop: 14 }}>
+                        <span className="field-label">
+                          {isDE ? 'LED-Durchgänge & Verkabelung' : 'LED Channels & Cable Exit'}
+                        </span>
+                        <label className="checkbox-card">
+                          <input
+                            type="checkbox"
+                            checked={params.interChamberTunnels ?? true}
+                            onChange={(e) => {
+                              const nextVal = e.target.checked;
+                              setParams({ ...params, interChamberTunnels: nextVal });
+                              if (nextVal) {
+                                triggerFocusOnce('channels', 'channels', () => {
+                                  if (viewMode === 'assembled' || viewMode === 'coverOnly') {
+                                    setViewMode('inspect');
+                                  }
+                                });
+                              }
+                            }}
+                          />
+                          <div>
+                            <strong>
+                              {isDE
+                                ? 'LED-Tunnel zwischen Kammern'
+                                : 'Auto LED Tunnels Between Chambers'}
+                            </strong>
+                            <span>
+                              {signResult?.debug.chamberStats && signResult.debug.chamberStats.totalChambers > 1
+                                ? isDE
+                                  ? `${signResult.debug.chamberStats.connectedChambers} von ${signResult.debug.chamberStats.eligibleChambers} Kammern verbunden${signResult.debug.chamberStats.skippedNarrowChambers > 0 ? ` · ${signResult.debug.chamberStats.skippedNarrowChambers} zu schmal übersprungen` : ''}`
+                                  : `${signResult.debug.chamberStats.connectedChambers} of ${signResult.debug.chamberStats.eligibleChambers} chambers linked${signResult.debug.chamberStats.skippedNarrowChambers > 0 ? ` · ${signResult.debug.chamberStats.skippedNarrowChambers} narrow skipped` : ''}`
+                                : isDE
+                                  ? 'Brücken am Außenrand unterhalb der Kontur (Motiv & Deckel bleiben oben intakt)'
+                                  : 'Continuous perimeter bridges underneath walls while keeping upper motif & covers intact'}
+                            </span>
+                          </div>
+                        </label>
+
+                        {(params.interChamberTunnels ?? true) && (
+                          <div className="subpanel-card">
+                            <div className="field-group">
+                              <span className="field-label-sm">
+                                {isDE ? 'Passend für LED-Streifen' : 'LED Strip Clearance'}
+                              </span>
+                              <div className="preset-row-3">
+                                {(
+                                  [
+                                    [10, '8 mm COB'],
+                                    [12, '10 mm WS2812B'],
+                                    [14, isDE ? '12 mm Streifen' : '12 mm Strip'],
+                                  ] as [number, string][]
+                                ).map(([hMm, lbl]) => (
+                                  <button
+                                    key={hMm}
+                                    type="button"
+                                    className={`choice-pill ${(params.chamberTunnelHeightMm ?? 12) === hMm ? 'active' : ''}`}
+                                    onClick={() =>
+                                      setParams({
+                                        ...params,
+                                        chamberTunnelHeightMm: hMm,
+                                        chamberTunnelWidthMm: Math.min(14, Math.max(8, hMm - 1)),
+                                      })
+                                    }
+                                  >
+                                    {lbl}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="field-group">
+                              <span className="field-label-sm">
+                                {isDE ? 'Tunnel-Führung' : 'Tunnel Routing'}
+                              </span>
+                              <div className="preset-row-3">
+                                {(
+                                  [
+                                    ['ring', isDE ? 'Umlauf-Brücken' : 'Perimeter Bridges'],
+                                    ['perimeter', isDE ? 'Kammertunnel' : 'Chamber Tunnels'],
+                                    ['center', isDE ? 'Mittig' : 'Centered'],
+                                  ] as [ChamberTunnelPlacement, string][]
+                                ).map(([pl, lbl]) => (
+                                  <button
+                                    key={pl}
+                                    type="button"
+                                    className={`choice-pill ${(params.chamberTunnelPlacement ?? 'ring') === pl ? 'active' : ''}`}
+                                    onClick={() =>
+                                      setParams({ ...params, chamberTunnelPlacement: pl })
+                                    }
+                                  >
+                                    {lbl}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="field-group">
+                              <div className="label-row">
+                                <label className="field-label-sm">
+                                  {isDE ? 'Mindest-Kammerbreite' : 'Min. Chamber Width'}
+                                </label>
+                                <span className="subtle-meta">
+                                  {(params.chamberMinWidthMm ?? 10).toFixed(0)} mm
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={6}
+                                max={20}
+                                step={1}
+                                value={params.chamberMinWidthMm ?? 10}
+                                onChange={(e) =>
+                                  setParams({
+                                    ...params,
+                                    chamberMinWidthMm: Number(e.target.value),
+                                  })
+                                }
+                              />
+                            </div>
+
+                            <div className="action-btn-row">
+                              <button
+                                type="button"
+                                className={`secondary-action-btn ${placementMode === 'customTunnel' ? 'is-active' : ''}`}
+                                onClick={() => togglePlacementMode('customTunnel')}
+                              >
+                                {placementMode === 'customTunnel'
+                                  ? isDE
+                                    ? 'Innenwand in 3D klicken…'
+                                    : 'Click dividing wall in 3D…'
+                                  : isDE
+                                    ? '+ Tunnel per 3D-Klick'
+                                    : '+ Add Tunnel via 3D Click'}
+                              </button>
+                              {(params.customTunnels?.length ?? 0) > 0 && (
+                                <button
+                                  type="button"
+                                  className="ghost-danger-btn"
+                                  onClick={() => setParams({ ...params, customTunnels: [] })}
+                                >
+                                  {isDE
+                                    ? `Löschen (${params.customTunnels!.length})`
+                                    : `Clear (${params.customTunnels!.length})`}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="field-group" style={{ marginTop: 8 }}>
+                          <span className="field-label-sm">
+                            {isDE ? 'Kabelauslass (Stromversorgung)' : 'Power Cable Exit'}
+                          </span>
+                          <div className="preset-row-3">
+                            {(
+                              [
+                                ['none', isDE ? 'Keiner' : 'None'],
+                                ['autoBack', isDE ? 'Rückwand (Auto)' : 'Back (Auto)'],
+                                ['custom', isDE ? 'Frei (3D-Klick)' : 'Custom (3D Click)'],
+                              ] as [SingleCableEntryMode, string][]
+                            ).map(([modeId, lbl]) => {
+                              const currentMode =
+                                params.cableEntryMode && params.cableEntryMode !== 'none'
+                                  ? params.cableEntryMode
+                                  : params.ledHoleEnabled
+                                    ? 'autoBack'
+                                    : 'none';
+                              return (
+                                <button
+                                  key={modeId}
+                                  type="button"
+                                  className={`choice-pill ${currentMode === modeId ? 'active' : ''}`}
+                                  onClick={() => {
+                                    setParams((prev) => ({
+                                      ...prev,
+                                      cableEntryMode: modeId,
+                                      ledHoleEnabled: modeId === 'autoBack',
+                                    }));
+                                    if (modeId === 'custom') {
+                                      const st = params.customCableExit?.style ?? 'backHole';
+                                      togglePlacementMode(st === 'sideSlot' ? 'cableSide' : 'cableBack');
+                                    } else {
+                                      setPlacementMode(null);
+                                      if (modeId === 'autoBack') {
+                                        triggerFocusOnce('cableEntry', 'cableEntry');
+                                      }
+                                    }
+                                  }}
+                                >
+                                  {lbl}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {params.cableEntryMode === 'custom' &&
+                            renderCustomExitSubpanel(params.customCableExit, (updater) =>
+                              setParams((prev) => ({
+                                ...prev,
+                                customCableExit: updater(prev.customCableExit),
+                              }))
+                            )}
+                        </div>
                       </div>
                     </div>
                   )}
@@ -2581,66 +3226,56 @@ export default function App() {
                         </>
                       ) : (
                         <>
-                          <label className="clean-checkbox">
-                            <input
-                              type="checkbox"
-                              checked={params.ledHoleEnabled}
-                              onChange={(e) => {
-                                const nextVal = e.target.checked;
-                                setParams({ ...params, ledHoleEnabled: nextVal });
-                                if (nextVal) {
-                                  triggerFocusOnce('cableEntry', 'cableEntry');
+                          <div className="grid-2">
+                            <div className="field-group">
+                              <div className="label-row">
+                                <label className="field-label-sm">
+                                  {isDE ? 'Tunnelbreite' : 'Tunnel Width'}
+                                </label>
+                                <span className="subtle-meta">
+                                  {(params.chamberTunnelWidthMm ?? 10).toFixed(0)} mm
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={6}
+                                max={16}
+                                step={1}
+                                value={params.chamberTunnelWidthMm ?? 10}
+                                onChange={(e) =>
+                                  setParams({
+                                    ...params,
+                                    chamberTunnelWidthMm: Number(e.target.value),
+                                  })
                                 }
-                              }}
-                            />
-                            <span>
-                              {isDE
-                                ? 'Kabelöffnung im Gehäuseboden hinzufügen'
-                                : 'Add rear power cable hole'}
-                            </span>
-                          </label>
+                              />
+                            </div>
+                            <div className="field-group">
+                              <div className="label-row">
+                                <label className="field-label-sm">
+                                  {isDE ? 'Tunnelhöhe (Z)' : 'Tunnel Height (Z)'}
+                                </label>
+                                <span className="subtle-meta">
+                                  {(params.chamberTunnelHeightMm ?? 12).toFixed(0)} mm
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={6}
+                                max={22}
+                                step={1}
+                                value={params.chamberTunnelHeightMm ?? 12}
+                                onChange={(e) =>
+                                  setParams({
+                                    ...params,
+                                    chamberTunnelHeightMm: Number(e.target.value),
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
                         </>
                       )}
-
-                      <div className="grid-2">
-                        <div className="field-group">
-                          <div className="label-row">
-                            <label className="field-label-sm">
-                              {isDE ? 'Gesamttiefe' : 'Total Depth'}
-                            </label>
-                            <span className="subtle-meta">{params.totalHeightMm} mm</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={22}
-                            max={80}
-                            step={1}
-                            value={params.totalHeightMm}
-                            onChange={(e) =>
-                              setParams({ ...params, totalHeightMm: Number(e.target.value) })
-                            }
-                          />
-                        </div>
-
-                        <div className="field-group">
-                          <div className="label-row">
-                            <label className="field-label-sm">
-                              {isDE ? 'Stufenhöhe' : 'Ledge Height'}
-                            </label>
-                            <span className="subtle-meta">{params.ledgeHeightMm} mm</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={12}
-                            max={Math.max(16, params.totalHeightMm - 4)}
-                            step={1}
-                            value={params.ledgeHeightMm}
-                            onChange={(e) =>
-                              setParams({ ...params, ledgeHeightMm: Number(e.target.value) })
-                            }
-                          />
-                        </div>
-                      </div>
 
                       <div className="grid-2">
                         <div className="field-group">
@@ -2652,7 +3287,7 @@ export default function App() {
                           </div>
                           <input
                             type="range"
-                            min={3.0}
+                            min={1.2}
                             max={12}
                             step={0.2}
                             value={params.outerWallMm}
@@ -2744,7 +3379,10 @@ export default function App() {
                         className="secondary-btn-sm"
                         onClick={() => {
                           seenFocusKeysRef.current.clear();
-                          setParams(INITIAL_MODULAR_LAMP_PARAMS);
+                          setParams({
+                            ...INITIAL_MODULAR_LAMP_PARAMS,
+                            outerWallMm: isModularActive ? 5.5 : 3.0,
+                          });
                           setModularConfig(DEFAULT_MODULAR_CONFIG);
                           releaseSpotLock();
                         }}

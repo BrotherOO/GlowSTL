@@ -123,6 +123,10 @@ textarea {
   height: 100%;
 }
 
+.preview-3d-canvas.is-picking {
+  cursor: crosshair;
+}
+
 /* Floating Stage Header */
 .stage-topbar {
   position: absolute;
@@ -865,6 +869,12 @@ input[type='range'] {
 }
 
 /* Choice Pills & Cards */
+.preset-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
 .preset-row-3 {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -875,6 +885,76 @@ input[type='range'] {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 7px;
+}
+
+.preset-row-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.preset-row-wrap .choice-pill {
+  flex: 1 1 calc(33.33% - 7px);
+  min-width: 82px;
+}
+
+.subpanel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  margin-top: 8px;
+}
+
+.action-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.secondary-action-btn {
+  flex: 1 1 auto;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-bg);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.secondary-action-btn:hover {
+  border-color: var(--accent);
+}
+
+.secondary-action-btn.is-active {
+  background: var(--surface-active);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ghost-danger-btn {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--error);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ghost-danger-btn:hover {
+  background: var(--error-bg);
 }
 
 .checkbox-card-stack {

@@ -10,8 +10,10 @@ import type {
   SignLandmarks,
   SignParams,
   TriangleMesh,
+  WallMountStyle,
 } from '../types';
 import { extractPerCharContours } from '../vectorize/fontVector';
+import { computeCustomCableExitCut, makeOrientedRect, pointInRegions } from './chamberTunnels';
 import {
   CLIPPER_SCALE,
   diffRegions,
@@ -470,91 +472,146 @@ function connectFloatingSatelliteIslands(
 }
 
 /**
- * Computes an automatic LED cable channel connecting `cavityA` and `cavityB` across their shared glue joint,
- * strictly clamped inside the combined outer walls so glue margins ("Futter") remain intact on both sides.
+ * Computes an automatic, flush-walled LED cable channel connecting `shelfInnerA` and `shelfInnerB`
+ * across their shared glue joint, tracking curved walls across the full tunnel height so no
+ * protruding lips or cylindrical stubs block the passage, while keeping glue margins ("Futter") intact.
  */
 function computeInterLetterChannel(
   footprintA: PolygonRegion[],
   footprintB: PolygonRegion[],
-  cavityA: PolygonRegion[],
-  cavityB: PolygonRegion[],
+  shelfInnerA: PolygonRegion[],
+  shelfInnerB: PolygonRegion[],
   targetWidthMm: number
 ): PolygonRegion[] {
   const combinedOuter = unionRegions([...footprintA, ...footprintB]);
-  const safeInteriorEnvelope = offsetRegions(combinedOuter, -1.5, 'round');
+  const safeInteriorEnvelope = offsetRegions(combinedOuter, -1.8, 'round');
   if (safeInteriorEnvelope.length === 0) return [];
 
-  const bA = getRegionsBounds(cavityA);
-  const bB = getRegionsBounds(cavityB);
+  const bA = getRegionsBounds(shelfInnerA);
+  const bB = getRegionsBounds(shelfInnerB);
   const yLow = Math.max(bA.minY, bB.minY);
   const yHigh = Math.min(bA.maxY, bB.maxY);
 
+  // Build list of candidate widths from targetWidthMm down to 4.5 mm (prefer widest clean corridor)
+  const candidateWidths: number[] = [];
+  for (let w = Math.max(4.5, targetWidthMm); w >= 4.5; w -= 1.5) {
+    candidateWidths.push(Math.round(w * 10) / 10);
+  }
+  if (candidateWidths[candidateWidths.length - 1] > 4.5) {
+    candidateWidths.push(4.5);
+  }
+
   let bestCandidate: {
-    y: number;
-    x1: number;
-    x2: number;
-    verticalClearance: number;
+    ribbon: PolygonRegion[];
     score: number;
   } | null = null;
 
-  if (yHigh > yLow + 2.0) {
-    const samples = 56;
+  const numSub = 7;
+
+  if (yHigh > yLow + 5.0) {
+    const samples = 48;
     for (let i = 2; i < samples - 1; i++) {
       const frac = i / samples;
-      const y = yLow + (yHigh - yLow) * frac;
-      const spansA = scanlineSpans(cavityA, y);
-      const spansB = scanlineSpans(cavityB, y);
-      if (spansA.length === 0 || spansB.length === 0) continue;
+      const yCenter = yLow + (yHigh - yLow) * frac;
 
-      const rightSpanA = spansA[spansA.length - 1];
-      const leftSpanB = spansB[0];
-      if (rightSpanA[1] - rightSpanA[0] < 2.2 || leftSpanB[1] - leftSpanB[0] < 2.2) continue;
+      for (const w of candidateWidths) {
+        const yMinBand = yCenter - w * 0.5;
+        const yMaxBand = yCenter + w * 0.5;
+        if (yMinBand < yLow + 0.3 || yMaxBand > yHigh - 0.3) continue;
 
-      const x1 = rightSpanA[1];
-      const x2 = leftSpanB[0];
-      const gapLen = x2 - x1;
-      if (gapLen <= 0.2 || gapLen > 38) continue;
+        let validBand = true;
+        const leftPts: Point2D[] = [];
+        const rightPts: Point2D[] = [];
+        let minMarginV = Infinity;
+        let maxGap = 0;
 
-      // Verify entire horizontal segment [x1, x2] stays inside combinedOuter
-      const outerSpans = scanlineSpans(combinedOuter, y);
-      const covered = outerSpans.some(([ox0, ox1]) => ox0 <= x1 - 1.0 && ox1 >= x2 + 1.0);
-      if (!covered) continue;
+        for (let s = 0; s < numSub; s++) {
+          const ys = yMinBand + (w * s) / (numSub - 1);
+          const spansA = scanlineSpans(shelfInnerA, ys);
+          const spansB = scanlineSpans(shelfInnerB, ys);
+          if (spansA.length === 0 || spansB.length === 0) {
+            validBand = false;
+            break;
+          }
 
-      // Measure vertical thickness of glue joint at midpoint xMid
-      const xMid = (x1 + x2) * 0.5;
-      const vSpans = verticalScanlineSpans(combinedOuter, xMid);
-      const containingV = vSpans.find(([vy0, vy1]) => vy0 <= y && vy1 >= y);
-      if (!containingV) continue;
+          const rightSpanA = spansA[spansA.length - 1];
+          const leftSpanB = spansB[0];
+          if (rightSpanA[1] - rightSpanA[0] < 2.0 || leftSpanB[1] - leftSpanB[0] < 2.0) {
+            validBand = false;
+            break;
+          }
 
-      const marginBottom = y - containingV[0];
-      const marginTop = containingV[1] - y;
-      const verticalClearance = Math.min(marginBottom, marginTop) * 2;
-      if (verticalClearance < 5.5) continue;
+          const x1 = rightSpanA[1];
+          const x2 = leftSpanB[0];
+          const gapLen = x2 - x1;
+          if (gapLen <= 0.2 || gapLen > 38) {
+            validBand = false;
+            break;
+          }
+          if (gapLen > maxGap) maxGap = gapLen;
 
-      // Prefer solid glue margins, short direct bridges, and lower-middle height (around 35% height)
-      const heightPenalty = Math.abs(frac - 0.36) * 8;
-      const score = verticalClearance * 1.4 - gapLen * 0.8 - heightPenalty;
-      if (!bestCandidate || score > bestCandidate.score) {
-        bestCandidate = { y, x1, x2, verticalClearance, score };
+          // Verify horizontal passage [x1, x2] stays strictly inside safeInteriorEnvelope
+          const envSpans = scanlineSpans(safeInteriorEnvelope, ys);
+          const envCovered = envSpans.some(([ex0, ex1]) => ex0 <= x1 - 0.1 && ex1 >= x2 + 0.1);
+          if (!envCovered) {
+            validBand = false;
+            break;
+          }
+
+          // Check solid vertical glue margins ("Futter") >= 2.0 mm at bridge midpoint
+          const xMid = (x1 + x2) * 0.5;
+          const vSpans = verticalScanlineSpans(combinedOuter, xMid);
+          const containingV = vSpans.find(([vy0, vy1]) => vy0 <= yMinBand && vy1 >= yMaxBand);
+          if (!containingV) {
+            validBand = false;
+            break;
+          }
+          const mBot = yMinBand - containingV[0];
+          const mTop = containingV[1] - yMaxBand;
+          const mMin = Math.min(mBot, mTop);
+          if (mMin < 2.0) {
+            validBand = false;
+            break;
+          }
+          if (mMin < minMarginV) minMarginV = mMin;
+
+          const lx = Math.max(rightSpanA[0] + 0.8, x1 - 2.2);
+          const rx = Math.min(leftSpanB[1] - 0.8, x2 + 2.2);
+          if (rx <= lx + 0.5) {
+            validBand = false;
+            break;
+          }
+          leftPts.push({ x: lx, y: ys });
+          rightPts.push({ x: rx, y: ys });
+        }
+
+        if (!validBand) continue;
+
+        const poly: PolygonRegion[] = [
+          {
+            outer: [...leftPts, ...rightPts.slice().reverse()],
+            holes: [],
+          },
+        ];
+        const cleanRibbon = intersectRegions(unionRegions(poly), safeInteriorEnvelope);
+        if (cleanRibbon.length === 0) continue;
+
+        const heightPenalty = Math.abs(frac - 0.36) * 8;
+        const score = w * 2.2 + Math.min(6, minMarginV) * 1.4 - maxGap * 0.7 - heightPenalty;
+        if (!bestCandidate || score > bestCandidate.score) {
+          bestCandidate = { ribbon: cleanRibbon, score };
+        }
+        // Found widest valid w at this scanline yCenter — no need to shrink w further at same yCenter
+        break;
       }
     }
   }
 
   if (bestCandidate) {
-    // Leave at least 2.2 mm glue surface ("Futter") on both sides of the channel
-    const maxSafeWidth = Math.max(4.0, bestCandidate.verticalClearance - 4.4);
-    const width = Math.min(targetWidthMm, maxSafeWidth);
-    const rawBar = strokePolyline(
-      [
-        { x: bestCandidate.x1 - 2.4, y: bestCandidate.y },
-        { x: bestCandidate.x2 + 2.4, y: bestCandidate.y },
-      ],
-      width
-    );
-    return intersectRegions(rawBar, safeInteriorEnvelope);
+    return bestCandidate.ribbon;
   }
 
-  // Fallback for diagonal joints (e.g. 'L' touching 'V'): route via overlap centroid
+  // Fallback for diagonal joints (e.g. 'L' touching 'V'): sharp oriented segments into shelfInner
   const overlapZone = intersectRegions(
     offsetRegions(footprintA, 0.8, 'round'),
     offsetRegions(footprintB, 0.8, 'round')
@@ -564,9 +621,9 @@ function computeInterLetterChannel(
   const jb = getRegionsBounds(overlapZone);
   const jointPt: Point2D = { x: (jb.minX + jb.maxX) * 0.5, y: (jb.minY + jb.maxY) * 0.5 };
 
-  const nearestInterior = (cav: PolygonRegion[]): Point2D | null => {
-    const shrunk = offsetRegions(cav, -1.5, 'round');
-    const pool = shrunk.length > 0 ? shrunk : cav;
+  const nearestDeepInterior = (shelfInner: PolygonRegion[]): Point2D | null => {
+    const shrunk = offsetRegions(shelfInner, -1.8, 'round');
+    const pool = shrunk.length > 0 ? shrunk : shelfInner;
     let best: Point2D | null = null;
     let bestDist = Infinity;
     for (const r of pool) {
@@ -581,13 +638,16 @@ function computeInterLetterChannel(
     return best;
   };
 
-  const pA = nearestInterior(cavityA);
-  const pB = nearestInterior(cavityB);
+  const pA = nearestDeepInterior(shelfInnerA);
+  const pB = nearestDeepInterior(shelfInnerB);
   if (!pA || !pB) return [];
 
   const jointHeight = jb.maxY - jb.minY;
   const width = Math.max(4.0, Math.min(targetWidthMm, jointHeight - 4.0));
-  const rawRoute = strokePolyline([pA, jointPt, pB], width);
+  const segA = makeOrientedRect(pA, jointPt, width);
+  const segB = makeOrientedRect(jointPt, pB, width);
+  const cornerDisc = makeCircleRegion(jointPt.x, jointPt.y, width * 0.5, 24);
+  const rawRoute = unionRegions([...segA, ...segB, ...cornerDisc]);
   return intersectRegions(rawRoute, safeInteriorEnvelope);
 }
 
@@ -638,11 +698,9 @@ function computeSideCableEntry(
 
   const width = Math.min(targetWidthMm, 10.5);
   const outsideX = side === 'left' ? bFoot.minX - 6 : bFoot.maxX + 6;
-  return strokePolyline(
-    [
-      { x: outsideX, y: bestY },
-      { x: bestTargetX, y: bestY },
-    ],
+  return makeOrientedRect(
+    { x: outsideX, y: bestY },
+    { x: bestTargetX, y: bestY },
     width
   );
 }
@@ -700,185 +758,257 @@ function buildKeyholeSpecAt(
   return { center: { x: qx, y: qy }, slotPoly, pocketPoly, bossPoly };
 }
 
-/**
- * Places recessed keyhole wall-mount hangers across the lamp so that ALL mounts sit on the
- * EXACT SAME horizontal Y line (spirit-level / Wasserwaagen-ready — no staggered drilling!).
- */
-function computeAlignedWallMounts(
+function findSharedMountPair(
+  safeZones: PolygonRegion[][],
   cutFootprints: PolygonRegion[][],
-  perLetterTunnels: PolygonRegion[][],
+  bossClipPolys: PolygonRegion[][],
+  eligible: { idx: number; sz: PolygonRegion[] }[],
   worldBounds: { minX: number; minY: number; maxX: number; maxY: number },
-  screwDiaMm: number
-): (WallMountSpec | null)[] {
-  const n = cutFootprints.length;
+  rHead: number,
+  travel: number,
+  n: number,
+  requireUpperHalf: boolean,
+  requireOutermost: boolean
+): (WallMountSpec | null)[] | null {
   const result: (WallMountSpec | null)[] = cutFootprints.map(() => null);
-  if (n === 0) return result;
-
-  const candidateRadii = [Math.max(3.2, screwDiaMm * 0.5), 3.8, 3.2];
   const worldH = Math.max(1, worldBounds.maxY - worldBounds.minY);
+  const upperMinY = worldBounds.minY + worldH * 0.48;
 
-  for (const rHead of candidateRadii) {
-    const travel = Math.min(4.6, rHead * 1.05);
-    const marginNeeded = rHead + travel * 0.5 + 1.8;
-
-    const safeZones = cutFootprints.map((foot, idx) => {
-      let sz = offsetRegions(foot, -marginNeeded, 'round');
-      const tunnels = unionRegions(perLetterTunnels[idx]);
-      if (tunnels.length > 0 && sz.length > 0) {
-        sz = diffRegions(sz, offsetRegions(tunnels, marginNeeded, 'round'));
-      }
-      return sz;
-    });
-
-    // Single-letter lamp: place 1 upper-half mount
-    if (n === 1) {
-      if (safeZones[0].length === 0) continue;
-      const spot =
-        findBestInteriorSpot(safeZones[0], 0.52, 0.86, 24) ??
-        findBestInteriorSpot(safeZones[0], 0.35, 0.92, 24);
-      if (spot) {
-        result[0] = buildKeyholeSpecAt(cutFootprints[0], spot.pt.x, spot.pt.y, rHead, travel);
-        return result;
-      }
-      continue;
+  if (eligible.length === 1) {
+    if (requireOutermost && n >= 2) return null;
+    const only = eligible[0];
+    const spot = requireUpperHalf
+      ? findBestInteriorSpot(only.sz, 0.5, 0.86, 24)
+      : findBestInteriorSpot(only.sz, 0.5, 0.84, 24) ??
+        findBestInteriorSpot(only.sz, 0.3, 0.92, 24);
+    if (spot && (!requireUpperHalf || spot.pt.y >= upperMinY)) {
+      result[only.idx] = buildKeyholeSpecAt(
+        bossClipPolys[only.idx],
+        spot.pt.x,
+        spot.pt.y,
+        rHead,
+        travel
+      );
+      return result;
     }
+    return null;
+  }
 
-    // Multi-letter lamp: find outermost left & right letters that share a common horizontal line Y
-    const eligible = safeZones
-      .map((sz, idx) => ({ idx, sz }))
-      .filter((item) => item.sz.length > 0);
-    if (eligible.length === 0) continue;
-
-    if (eligible.length === 1) {
-      const only = eligible[0];
-      const spot =
-        findBestInteriorSpot(only.sz, 0.52, 0.86, 24) ??
-        findBestInteriorSpot(only.sz, 0.35, 0.92, 24);
-      if (spot) {
-        result[only.idx] = buildKeyholeSpecAt(
-          cutFootprints[only.idx],
-          spot.pt.x,
-          spot.pt.y,
-          rHead,
-          travel
-        );
-        return result;
-      }
-      continue;
-    }
-
-    // Candidate outer pairs prioritized by widest horizontal span (e.g. first & last letter)
-    const pairs: [number, number][] = [];
+  // Candidate outer pairs prioritized by widest horizontal span (e.g. first & last letter)
+  const pairs: [number, number][] = [];
+  if (requireOutermost && n >= 2) {
+    const hasFirst = eligible.some((e) => e.idx === 0);
+    const hasLast = eligible.some((e) => e.idx === n - 1);
+    if (!hasFirst || !hasLast) return null;
+    pairs.push([0, n - 1]);
+  } else {
     for (let li = 0; li < Math.min(3, eligible.length); li++) {
       for (let ri = eligible.length - 1; ri >= Math.max(li + 1, eligible.length - 3); ri--) {
         pairs.push([eligible[li].idx, eligible[ri].idx]);
       }
     }
     pairs.sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
+  }
 
-    for (const [leftIdx, rightIdx] of pairs) {
-      const bL = getRegionsBounds(safeZones[leftIdx]);
-      const bR = getRegionsBounds(safeZones[rightIdx]);
-      const yLow = Math.max(bL.minY, bR.minY);
-      const yHigh = Math.min(bL.maxY, bR.maxY);
-      if (yHigh <= yLow + 0.2) continue;
+  for (const [leftIdx, rightIdx] of pairs) {
+    const bL = getRegionsBounds(safeZones[leftIdx]);
+    const bR = getRegionsBounds(safeZones[rightIdx]);
+    const yLow = Math.max(bL.minY, bR.minY, requireUpperHalf ? upperMinY : -Infinity);
+    const yHigh = Math.min(bL.maxY, bR.maxY);
+    if (yHigh <= yLow + 0.2) continue;
 
-      let bestShared: {
-        y: number;
-        leftX: number;
-        rightX: number;
-        score: number;
-      } | null = null;
+    let bestShared: {
+      y: number;
+      leftX: number;
+      rightX: number;
+      score: number;
+    } | null = null;
 
-      const samples = 96;
-      for (let s = 0; s <= samples; s++) {
-        const y = yLow + ((yHigh - yLow) * s) / samples;
-        const spansL = scanlineSpans(safeZones[leftIdx], y).filter(([x0, x1]) => x1 - x0 >= 0.25);
-        const spansR = scanlineSpans(safeZones[rightIdx], y).filter(([x0, x1]) => x1 - x0 >= 0.25);
-        if (spansL.length === 0 || spansR.length === 0) continue;
+    const samples = 96;
+    for (let s = 0; s <= samples; s++) {
+      const y = yLow + ((yHigh - yLow) * s) / samples;
+      if (requireUpperHalf && y < upperMinY) continue;
+      const spansL = scanlineSpans(safeZones[leftIdx], y).filter(([x0, x1]) => x1 - x0 >= 0.25);
+      const spansR = scanlineSpans(safeZones[rightIdx], y).filter(([x0, x1]) => x1 - x0 >= 0.25);
+      if (spansL.length === 0 || spansR.length === 0) continue;
 
-        // On leftmost letter, prefer outer-left stem if comfortably wide, else widest stem at y
-        const wideEnoughL = spansL.filter(([x0, x1]) => x1 - x0 >= 2.2);
-        const chosenL =
-          wideEnoughL.length > 0
-            ? wideEnoughL[0]
-            : spansL.reduce((best, cur) => (cur[1] - cur[0] > best[1] - best[0] ? cur : best));
+      // Pick the widest interior span so the mount sits centered away from perimeter LED walls
+      const chosenL = spansL.reduce((best, cur) =>
+        cur[1] - cur[0] > best[1] - best[0] ? cur : best
+      );
+      const chosenR = spansR.reduce((best, cur) =>
+        cur[1] - cur[0] > best[1] - best[0] ? cur : best
+      );
 
-        // On rightmost letter, prefer outer-right stem if comfortably wide, else widest stem at y
-        const wideEnoughR = spansR.filter(([x0, x1]) => x1 - x0 >= 2.2);
-        const chosenR =
-          wideEnoughR.length > 0
-            ? wideEnoughR[wideEnoughR.length - 1]
-            : spansR.reduce((best, cur) => (cur[1] - cur[0] > best[1] - best[0] ? cur : best));
+      const minW = Math.min(chosenL[1] - chosenL[0], chosenR[1] - chosenR[0]);
+      const frac = (y - worldBounds.minY) / worldH;
 
-        const minW = Math.min(chosenL[1] - chosenL[0], chosenR[1] - chosenR[0]);
-        const frac = (y - worldBounds.minY) / worldH;
+      // Strongly prefer upper half (frac >= 0.50, sweet spot ~0.62) centered away from walls
+      const aboveCenterBonus = frac >= 0.5 ? 30 : 0;
+      const heightScore = -Math.abs(frac - 0.62) * 24;
+      const marginScore = Math.min(12, minW) * 1.8;
+      const spreadScore = ((chosenR[0] + chosenR[1]) * 0.5 - (chosenL[0] + chosenL[1]) * 0.5) * 0.02;
+      const score = aboveCenterBonus + heightScore + marginScore + spreadScore;
 
-        // Strongly prefer upper half (frac >= 0.50, sweet spot ~0.68) above center of gravity
-        const aboveCenterBonus = frac >= 0.5 ? 30 : 0;
-        const heightScore = -Math.abs(frac - 0.68) * 26;
-        const marginScore = Math.min(8, minW) * 1.5;
-        const spreadScore = ((chosenR[0] + chosenR[1]) * 0.5 - (chosenL[0] + chosenL[1]) * 0.5) * 0.02;
-        const score = aboveCenterBonus + heightScore + marginScore + spreadScore;
+      if (!bestShared || score > bestShared.score) {
+        bestShared = {
+          y,
+          leftX: (chosenL[0] + chosenL[1]) * 0.5,
+          rightX: (chosenR[0] + chosenR[1]) * 0.5,
+          score,
+        };
+      }
+    }
 
-        if (!bestShared || score > bestShared.score) {
-          bestShared = {
-            y,
-            leftX: (chosenL[0] + chosenL[1]) * 0.5,
-            rightX: (chosenR[0] + chosenR[1]) * 0.5,
-            score,
-          };
+    if (bestShared) {
+      const sharedY = Math.round(bestShared.y * 100) / 100;
+      result[leftIdx] = buildKeyholeSpecAt(
+        bossClipPolys[leftIdx],
+        bestShared.leftX,
+        sharedY,
+        rHead,
+        travel
+      );
+      result[rightIdx] = buildKeyholeSpecAt(
+        bossClipPolys[rightIdx],
+        bestShared.rightX,
+        sharedY,
+        rHead,
+        travel
+      );
+
+      // Only add a 3rd center support on extra-long signs (> 750 mm), and strictly at the EXACT same sharedY!
+      const totalSpanW = worldBounds.maxX - worldBounds.minX;
+      if (totalSpanW > 750 && n >= 8) {
+        const midIdx = Math.floor((leftIdx + rightIdx) / 2);
+        for (const candIdx of [midIdx, midIdx - 1, midIdx + 1]) {
+          if (candIdx <= leftIdx || candIdx >= rightIdx) continue;
+          const midSpans = scanlineSpans(safeZones[candIdx], sharedY).filter(
+            ([x0, x1]) => x1 - x0 >= 0.5
+          );
+          if (midSpans.length > 0) {
+            const widestMid = midSpans.reduce((best, cur) =>
+              cur[1] - cur[0] > best[1] - best[0] ? cur : best
+            );
+            result[candIdx] = buildKeyholeSpecAt(
+              bossClipPolys[candIdx],
+              (widestMid[0] + widestMid[1]) * 0.5,
+              sharedY,
+              rHead,
+              travel
+            );
+            break;
+          }
         }
       }
 
-      if (bestShared) {
-        const sharedY = Math.round(bestShared.y * 100) / 100;
-        result[leftIdx] = buildKeyholeSpecAt(
-          cutFootprints[leftIdx],
-          bestShared.leftX,
-          sharedY,
-          rHead,
-          travel
-        );
-        result[rightIdx] = buildKeyholeSpecAt(
-          cutFootprints[rightIdx],
-          bestShared.rightX,
-          sharedY,
-          rHead,
-          travel
-        );
+      return result;
+    }
+  }
 
-        // Only add a 3rd center support on extra-long signs (> 750 mm), and strictly at the EXACT same sharedY!
-        const totalSpanW = worldBounds.maxX - worldBounds.minX;
-        if (totalSpanW > 750 && n >= 8) {
-          const midIdx = Math.floor((leftIdx + rightIdx) / 2);
-          for (const candIdx of [midIdx, midIdx - 1, midIdx + 1]) {
-            if (candIdx <= leftIdx || candIdx >= rightIdx) continue;
-            const midSpans = scanlineSpans(safeZones[candIdx], sharedY).filter(
-              ([x0, x1]) => x1 - x0 >= 0.5
-            );
-            if (midSpans.length > 0) {
-              const widestMid = midSpans.reduce((best, cur) =>
-                cur[1] - cur[0] > best[1] - best[0] ? cur : best
-              );
-              result[candIdx] = buildKeyholeSpecAt(
-                cutFootprints[candIdx],
-                (widestMid[0] + widestMid[1]) * 0.5,
-                sharedY,
-                rHead,
-                travel
-              );
-              break;
-            }
+  return null;
+}
+
+/**
+ * Places recessed keyhole wall-mount hangers across the lamp so that ALL mounts sit on the
+ * EXACT SAME horizontal Y line (spirit-level / Wasserwaagen-ready) while keeping interior perimeter walls
+ * free for uninterrupted bottom-to-top LED strip routing.
+ */
+function computeAlignedWallMounts(
+  cutFootprints: PolygonRegion[][],
+  shelfInners: PolygonRegion[][],
+  perLetterTunnels: PolygonRegion[][],
+  worldBounds: { minX: number; minY: number; maxX: number; maxY: number },
+  screwDiaMm: number,
+  wallMountStyle: WallMountStyle
+): (WallMountSpec | null)[] {
+  const n = cutFootprints.length;
+  const emptyResult: (WallMountSpec | null)[] = cutFootprints.map(() => null);
+  if (n === 0) return emptyResult;
+
+  const candidateRadii = [Math.max(3.2, screwDiaMm * 0.5), 3.8, 3.2];
+  const innerSafeBases = shelfInners.map((si, idx) =>
+    intersectRegions(si, offsetRegions(cutFootprints[idx], -1.2, 'round'))
+  );
+  const tunnelOffsets = perLetterTunnels.map((t) => unionRegions(t));
+  const gapTiers = wallMountStyle === 'open' ? [3.5, 2.0, 0.8] : [5.5, 3.8, 2.2, 0.8];
+
+  const passes: { requireUpperHalf: boolean; requireOutermost: boolean }[] = [
+    { requireUpperHalf: true, requireOutermost: true },
+    { requireUpperHalf: true, requireOutermost: false },
+    { requireUpperHalf: false, requireOutermost: false },
+  ];
+
+  // Prioritize upper-half placement on outermost letters (parts[0] & parts[n-1]) before any fallback
+  for (const { requireUpperHalf, requireOutermost } of passes) {
+    for (const rHead of candidateRadii) {
+      const travel = Math.min(4.6, rHead * 1.05);
+      const bossExtra = wallMountStyle === 'open' ? 0.6 : 2.2;
+      const baseHalf = rHead + travel * 0.5 + bossExtra;
+
+      // Place cleanly inside open shelfInner cavity with generous perimeter LED strip clearance
+      for (const ledGap of gapTiers) {
+        const margin = baseHalf + ledGap;
+        const safeZones = innerSafeBases.map((base, idx) => {
+          let sz = offsetRegions(base, -margin, 'round');
+          const tunnels = tunnelOffsets[idx];
+          if (tunnels.length > 0 && sz.length > 0) {
+            sz = diffRegions(sz, offsetRegions(tunnels, baseHalf + 1.2, 'round'));
           }
-        }
+          return sz;
+        });
+        const eligible = safeZones
+          .map((sz, idx) => ({ idx, sz }))
+          .filter((item) => item.sz.length > 0);
+        if (eligible.length === 0) continue;
 
-        return result;
+        const found = findSharedMountPair(
+          safeZones,
+          cutFootprints,
+          innerSafeBases,
+          eligible,
+          worldBounds,
+          rHead,
+          travel,
+          n,
+          requireUpperHalf,
+          requireOutermost
+        );
+        if (found) return found;
+      }
+
+      // Fallback for ultra-thin fonts where open cavity is narrower than a screw pocket
+      const fallbackMargin = rHead + travel * 0.5 + 1.8;
+      const fallbackZones = cutFootprints.map((foot, idx) => {
+        let sz = offsetRegions(foot, -fallbackMargin, 'round');
+        const tunnels = tunnelOffsets[idx];
+        if (tunnels.length > 0 && sz.length > 0) {
+          sz = diffRegions(sz, offsetRegions(tunnels, fallbackMargin, 'round'));
+        }
+        return sz;
+      });
+      const fallbackEligible = fallbackZones
+        .map((sz, idx) => ({ idx, sz }))
+        .filter((item) => item.sz.length > 0);
+      if (fallbackEligible.length > 0) {
+        const found = findSharedMountPair(
+          fallbackZones,
+          cutFootprints,
+          cutFootprints,
+          fallbackEligible,
+          worldBounds,
+          rHead,
+          travel,
+          n,
+          requireUpperHalf,
+          requireOutermost
+        );
+        if (found) return found;
       }
     }
   }
 
-  return result;
+  return emptyResult;
 }
 
 function normalizeSingleGlyphContours(
@@ -945,9 +1075,11 @@ export function buildModularTextSign(
   font: Font,
   rawText: string,
   params: SignParams,
-  modular: ModularConfig
+  modular: ModularConfig,
+  lang: 'de' | 'en' = 'de'
 ): GeneratedSignResult {
   const warnings: string[] = [];
+  const isDE = lang === 'de';
   const rawGlyphs = extractPerCharContours(font, rawText);
 
   if (rawGlyphs.length === 0) {
@@ -974,7 +1106,11 @@ export function buildModularTextSign(
         channelRegions: [],
         wallMountRegions: [],
       },
-      warnings: ['Bitte mindestens einen Buchstaben eingeben.'],
+      warnings: [
+        isDE
+          ? 'Bitte mindestens einen Buchstaben eingeben.'
+          : 'Please enter at least one letter.',
+      ],
       modularParts: [],
     };
   }
@@ -1124,8 +1260,8 @@ export function buildModularTextSign(
       const tunnel = computeInterLetterChannel(
         items[i].footprint,
         items[i + 1].footprint,
-        items[i].wallCavity,
-        items[i + 1].wallCavity,
+        items[i].shelfInner,
+        items[i + 1].shelfInner,
         modular.channelWidthMm
       );
       if (tunnel.length > 0) {
@@ -1138,7 +1274,9 @@ export function buildModularTextSign(
         debugChannels.push(...tunnel);
       } else {
         warnings.push(
-          `Zwischen „${items[i].char}“ und „${items[i + 1].char}“ war die Kontaktstelle zu schmal für einen automatischen Kabelkanal.`
+          isDE
+            ? `Zwischen „${items[i].char}“ und „${items[i + 1].char}“ war die Kontaktstelle zu schmal für einen automatischen Kabelkanal.`
+            : `The contact area between "${items[i].char}" and "${items[i + 1].char}" was too narrow for an automatic LED channel.`
         );
       }
     }
@@ -1198,11 +1336,56 @@ export function buildModularTextSign(
       debugChannels.push(...hole);
       hasCableEntryFlags[0] = true;
     }
+  } else if (modular.cableEntry === 'custom' && modular.customCableExit && items.length > 0) {
+    const exit = modular.customCableExit;
+    let targetIdx = items.findIndex((_, idx) =>
+      pointInRegions({ x: exit.x, y: exit.y }, cutFootprints[idx])
+    );
+    if (targetIdx === -1) {
+      targetIdx = 0;
+      let bestDist = Infinity;
+      for (let idx = 0; idx < items.length; idx++) {
+        const fb = getRegionsBounds(cutFootprints[idx]);
+        const cx = (fb.minX + fb.maxX) * 0.5;
+        const cy = (fb.minY + fb.maxY) * 0.5;
+        const d = Math.hypot(exit.x - cx, exit.y - cy);
+        if (d < bestDist) {
+          bestDist = d;
+          targetIdx = idx;
+        }
+      }
+    }
+    const cut = computeCustomCableExitCut(
+      cutFootprints[targetIdx],
+      items[targetIdx].shelfInner,
+      cutFootprints[targetIdx],
+      exit
+    );
+    if (cut.backHolePoly.length > 0) {
+      backHolePolys[targetIdx] = cut.backHolePoly;
+      debugChannels.push(...cut.backHolePoly);
+      rawCableEntryPt = { x: cut.landmark.x, y: cut.landmark.y, isBack: true };
+      hasCableEntryFlags[targetIdx] = true;
+    } else if (cut.sideSlotPoly.length > 0) {
+      perLetterTunnels[targetIdx].push(...cut.sideSlotPoly);
+      debugChannels.push(...cut.sideSlotPoly);
+      rawCableEntryPt = { x: cut.landmark.x, y: cut.landmark.y, isBack: false };
+      hasCableEntryFlags[targetIdx] = true;
+    }
   }
 
   // Step 6: Compute horizontally level recessed keyhole wall-mount hangers (identical Y height!)
+  const wallMountStyle: WallMountStyle = modular.wallMountStyle ?? 'enclosed';
+  const shiftedBounds = getRegionsBounds(cutFootprints.flat());
   const wallMounts: (WallMountSpec | null)[] = modular.wallMountEnabled
-    ? computeAlignedWallMounts(cutFootprints, perLetterTunnels, worldB, modular.wallMountScrewDiaMm)
+    ? computeAlignedWallMounts(
+        cutFootprints,
+        items.map((it) => it.shelfInner),
+        perLetterTunnels,
+        shiftedBounds,
+        modular.wallMountScrewDiaMm,
+        wallMountStyle
+      )
     : items.map(() => null);
 
   const debugMounts: PolygonRegion[] = [];
@@ -1217,16 +1400,20 @@ export function buildModularTextSign(
   }
   const charSeen = new Map<string, number>();
 
-  // Validate Z heights
+  // Validate Z heights (supports slim 20mm frames with >= 10mm LED room)
   const baseH = Math.max(0.6, params.baseThicknessMm);
   const totalH = Math.max(baseH + 8, params.totalHeightMm);
-  const ledgeH = Math.min(totalH - 1.5, Math.max(baseH + 6.5, params.ledgeHeightMm));
+  const ledgeH = Math.min(totalH - 2.0, Math.max(baseH + 6.5, params.ledgeHeightMm));
   const coverWallH = totalH - ledgeH;
   const coverPlateH = Math.min(coverWallH - 0.2, Math.max(0.2, params.coverPlateMm));
   const coverZOffset = params.coverPrintFlat ? 0 : ledgeH;
 
   const zTunnelBottom = Math.max(baseH + 0.4, modular.channelBottomOffsetMm);
-  const zTunnelTop = Math.min(ledgeH - 1.8, zTunnelBottom + Math.max(4.0, modular.channelHeightMm));
+  const roofMargin = Math.min(1.8, Math.max(1.1, ledgeH * 0.1));
+  const zTunnelTop = Math.min(
+    ledgeH - roofMargin,
+    zTunnelBottom + Math.max(4.0, modular.channelHeightMm)
+  );
 
   const keyholeLipZ = Math.max(2.0, zTunnelBottom + 0.5);
   const keyholePocketTopZ = Math.min(ledgeH - 2.5, keyholeLipZ + 2.6);
@@ -1267,7 +1454,8 @@ export function buildModularTextSign(
     if (modular.autoNumbering) {
       let safeFloor = offsetRegions(it.shelfInner, -1.0, 'round');
       if (wm && safeFloor.length > 0) {
-        safeFloor = diffRegions(safeFloor, offsetRegions(wm.bossPoly, 1.2, 'round'));
+        const wmFoot = wallMountStyle === 'open' ? wm.slotPoly : wm.bossPoly;
+        safeFloor = diffRegions(safeFloor, offsetRegions(wmFoot, 1.4, 'round'));
       }
       if (backHole && safeFloor.length > 0) {
         safeFloor = diffRegions(safeFloor, offsetRegions(backHole, 1.2, 'round'));
@@ -1297,7 +1485,7 @@ export function buildModularTextSign(
       rawZ.add(zTunnelBottom);
       rawZ.add(zTunnelTop);
     }
-    if (wm) {
+    if (wm && wallMountStyle === 'enclosed') {
       rawZ.add(keyholeLipZ);
       rawZ.add(keyholePocketTopZ);
       rawZ.add(keyholeBossTopZ);
@@ -1321,6 +1509,9 @@ export function buildModularTextSign(
       let reg: PolygonRegion[];
       if (zMid < baseH) {
         reg = backHole ? diffRegions(foot, backHole) : foot;
+        if (wm && wallMountStyle === 'open') {
+          reg = diffRegions(reg, wm.slotPoly);
+        }
       } else if (zMid < ledgeH) {
         reg = slab1Reg;
       } else {
@@ -1331,7 +1522,7 @@ export function buildModularTextSign(
         reg = unionRegions([...reg, ...numberPoly]);
       }
 
-      if (wm && zMid < keyholeBossTopZ) {
+      if (wm && wallMountStyle === 'enclosed' && zMid < keyholeBossTopZ) {
         reg = unionRegions([...reg, ...wm.bossPoly]);
         if (zMid < keyholeLipZ) {
           reg = diffRegions(reg, wm.slotPoly);
@@ -1389,7 +1580,9 @@ export function buildModularTextSign(
 
     if (pw > 256 || ph > 256) {
       warnings.push(
-        `Einzelbuchstabe „${it.char}“ (${pw.toFixed(0)} × ${ph.toFixed(0)} mm) überschreitet das 256×256-mm-Druckbett.`
+        isDE
+          ? `Einzelbuchstabe „${it.char}“ (${pw.toFixed(0)} × ${ph.toFixed(0)} mm) überschreitet das 256×256-mm-Druckbett.`
+          : `Letter "${it.char}" (${pw.toFixed(0)} × ${ph.toFixed(0)} mm) exceeds the 256×256 mm print bed.`
       );
     }
 

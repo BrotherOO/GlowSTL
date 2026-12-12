@@ -5,8 +5,16 @@ import type {
   Point2D,
   PolygonRegion,
   SignGeometryDebug,
+  SignLandmarks,
   SignParams,
 } from '../types';
+import {
+  computeCustomCableExitCut,
+  computeCustomWallTunnel,
+  computeInterChamberTunnels,
+  computePerimeterRaceway,
+  type ChamberTunnelStats,
+} from './chamberTunnels';
 
 export const CLIPPER_SCALE = 1000; // 0.001 mm precision
 const CLEAN_DISTANCE = 0.004 * CLIPPER_SCALE; // 4 microns
@@ -99,27 +107,34 @@ function collectPolyNodes(
   node: ClipperLib.PolyNode,
   depth: number,
   out: NestedRegion[],
-  parentHole?: Point2D[]
+  parentHole?: Point2D[],
+  minAreaUnits = MIN_AREA_UNITS,
+  cleanDistanceUnits = CLEAN_DISTANCE
 ): void {
   const children = node.Childs();
   for (const child of children) {
     if (!child.IsHole()) {
-      const cleanedOuter = ClipperLib.Clipper.CleanPolygon(child.Contour(), CLEAN_DISTANCE);
-      if (cleanedOuter.length >= 3 && Math.abs(ClipperLib.Clipper.Area(cleanedOuter)) >= MIN_AREA_UNITS) {
+      const cleanedOuter =
+        cleanDistanceUnits > 0
+          ? ClipperLib.Clipper.CleanPolygon(child.Contour(), cleanDistanceUnits)
+          : child.Contour();
+      const outerArea = Math.abs(ClipperLib.Clipper.Area(cleanedOuter));
+      if (cleanedOuter.length >= 3 && outerArea > 0 && outerArea >= minAreaUnits) {
         const outerPts = fromClipperPath(ensurePathOrientation(cleanedOuter, true));
         const holes: Point2D[][] = [];
         for (const holeNode of child.Childs()) {
           if (holeNode.IsHole()) {
-            const cleanedHole = ClipperLib.Clipper.CleanPolygon(holeNode.Contour(), CLEAN_DISTANCE);
-            if (
-              cleanedHole.length >= 3 &&
-              Math.abs(ClipperLib.Clipper.Area(cleanedHole)) >= MIN_AREA_UNITS
-            ) {
+            const cleanedHole =
+              cleanDistanceUnits > 0
+                ? ClipperLib.Clipper.CleanPolygon(holeNode.Contour(), cleanDistanceUnits)
+                : holeNode.Contour();
+            const holeArea = Math.abs(ClipperLib.Clipper.Area(cleanedHole));
+            if (cleanedHole.length >= 3 && holeArea > 0 && holeArea >= minAreaUnits) {
               const holePts = fromClipperPath(ensurePathOrientation(cleanedHole, false));
               if (holePts.length >= 3) {
                 holes.push(holePts);
                 // Any solid islands nested inside this hole
-                collectPolyNodes(holeNode, depth + 2, out, holePts);
+                collectPolyNodes(holeNode, depth + 2, out, holePts, minAreaUnits, cleanDistanceUnits);
               }
             }
           }
@@ -132,15 +147,23 @@ function collectPolyNodes(
   }
 }
 
-export function polyTreeToRegions(tree: ClipperLib.PolyTree): PolygonRegion[] {
+export function polyTreeToRegions(
+  tree: ClipperLib.PolyTree,
+  minAreaUnits = MIN_AREA_UNITS,
+  cleanDistanceUnits = CLEAN_DISTANCE
+): PolygonRegion[] {
   const nested: NestedRegion[] = [];
-  collectPolyNodes(tree, 0, nested);
+  collectPolyNodes(tree, 0, nested, undefined, minAreaUnits, cleanDistanceUnits);
   return nested.map(({ outer, holes }) => ({ outer, holes }));
 }
 
-export function polyTreeToNestedRegions(tree: ClipperLib.PolyTree): NestedRegion[] {
+export function polyTreeToNestedRegions(
+  tree: ClipperLib.PolyTree,
+  minAreaUnits = MIN_AREA_UNITS,
+  cleanDistanceUnits = CLEAN_DISTANCE
+): NestedRegion[] {
   const nested: NestedRegion[] = [];
-  collectPolyNodes(tree, 0, nested);
+  collectPolyNodes(tree, 0, nested, undefined, minAreaUnits, cleanDistanceUnits);
   return nested;
 }
 
@@ -148,7 +171,9 @@ export function executeClipper(
   subject: ClipperLib.Paths,
   clip: ClipperLib.Paths,
   clipType: ClipperLib.ClipType,
-  fillType: ClipperLib.PolyFillType = ClipperLib.PolyFillType.pftNonZero
+  fillType: ClipperLib.PolyFillType = ClipperLib.PolyFillType.pftNonZero,
+  minAreaUnits = MIN_AREA_UNITS,
+  cleanDistanceUnits = CLEAN_DISTANCE
 ): PolygonRegion[] {
   if (subject.length === 0 && clipType !== ClipperLib.ClipType.ctUnion) {
     return [];
@@ -165,7 +190,7 @@ export function executeClipper(
   }
   const tree = new ClipperLib.PolyTree();
   c.Execute(clipType, tree, fillType, fillType);
-  return polyTreeToRegions(tree);
+  return polyTreeToRegions(tree, minAreaUnits, cleanDistanceUnits);
 }
 
 export function unionRegions(regions: PolygonRegion[]): PolygonRegion[] {
@@ -176,17 +201,32 @@ export function unionRegions(regions: PolygonRegion[]): PolygonRegion[] {
 
 export function diffRegions(
   subject: PolygonRegion[],
-  clip: PolygonRegion[]
+  clip: PolygonRegion[],
+  minAreaMm2 = 0.01,
+  cleanDistanceMm = 0.004
 ): PolygonRegion[] {
   const subjPaths = regionsToClipperPaths(subject);
   if (subjPaths.length === 0) return [];
+  const minAreaUnits = minAreaMm2 * CLIPPER_SCALE * CLIPPER_SCALE;
+  const cleanUnits = cleanDistanceMm * CLIPPER_SCALE;
   const clipPaths = regionsToClipperPaths(clip);
-  if (clipPaths.length === 0) return unionRegions(subject);
+  if (clipPaths.length === 0) {
+    return executeClipper(
+      subjPaths,
+      [],
+      ClipperLib.ClipType.ctUnion,
+      ClipperLib.PolyFillType.pftNonZero,
+      minAreaUnits,
+      cleanUnits
+    );
+  }
   return executeClipper(
     subjPaths,
     clipPaths,
     ClipperLib.ClipType.ctDifference,
-    ClipperLib.PolyFillType.pftNonZero
+    ClipperLib.PolyFillType.pftNonZero,
+    minAreaUnits,
+    cleanUnits
   );
 }
 
@@ -376,6 +416,7 @@ export interface ComputedSignSlabs {
 export interface SignSlabOptions {
   fillMode?: ImageFillMode;
   inkBoldMm?: number;
+  lang?: 'de' | 'en';
 }
 
 function regionsArea(regions: PolygonRegion[]): number {
@@ -404,6 +445,7 @@ export function computeSignSlabs(
   options: SignSlabOptions = {}
 ): ComputedSignSlabs {
   const warnings: string[] = [];
+  const isDE = (options.lang ?? 'de') === 'de';
   const fillMode: ImageFillMode = options.fillMode ?? 'cutout';
   const inkBoldMm = Math.max(0, options.inkBoldMm ?? 0);
 
@@ -421,7 +463,11 @@ export function computeSignSlabs(
   const nestedInputs = polyTreeToNestedRegions(tree);
 
   if (nestedInputs.length === 0) {
-    warnings.push('Keine gültigen geschlossenen Konturen gefunden.');
+    warnings.push(
+      isDE
+        ? 'Keine gültigen geschlossenen Konturen gefunden.'
+        : 'No valid closed contours found.'
+    );
     return {
       bodySlabs: [],
       coverSlabs: [],
@@ -445,7 +491,11 @@ export function computeSignSlabs(
   const coverPlateH = Math.min(coverWallH - 0.2, Math.max(0.2, params.coverPlateMm));
 
   if (params.ledgeHeightMm !== ledgeH || params.totalHeightMm !== totalH) {
-    warnings.push('Höhenparameter wurden automatisch angepasst, damit Boden, Stufe und Deckel zusammenpassen.');
+    warnings.push(
+      isDE
+        ? 'Höhenparameter wurden automatisch angepasst, damit Boden, Rahmen und Deckel zusammenpassen.'
+        : 'Height parameters were automatically adjusted so the base, frame, and cover fit together.'
+    );
   }
 
   let mergedBodyBase: PolygonRegion[];
@@ -454,12 +504,15 @@ export function computeSignSlabs(
   let mergedBodyShelf: PolygonRegion[];
   let mergedCoverPlate: PolygonRegion[];
   let mergedCoverRim: PolygonRegion[];
+  let bodyFootprint: PolygonRegion[];
+  let mergedShelfInner: PolygonRegion[];
 
   if (fillMode === 'filledLightbox' || fillMode === 'solidSilhouette') {
     const outerSilhouette = unionRegions(
       nestedInputs.filter((n) => n.depth === 0).map((n) => ({ outer: n.outer, holes: [] }))
     );
     const O_expanded = offsetRegions(outerSilhouette, params.outerWallMm, params.joinType);
+    bodyFootprint = O_expanded;
 
     let whiteZones: PolygonRegion[] = [];
     if (fillMode === 'filledLightbox') {
@@ -482,6 +535,7 @@ export function computeSignSlabs(
       mergedBodyBase = O_expanded;
       mergedBodyWalls = diffRegions(O_expanded, outerSilhouette);
       const shelfInner = offsetRegions(outerSilhouette, -params.shelfWidthMm, params.joinType);
+      mergedShelfInner = shelfInner;
       mergedBodySlab1 = diffRegions(O_expanded, shelfInner);
       mergedBodyShelf = diffRegions(outerSilhouette, shelfInner);
       mergedCoverPlate = offsetRegions(outerSilhouette, -params.toleranceMm, params.joinType);
@@ -492,6 +546,7 @@ export function computeSignSlabs(
       mergedBodyBase = O_expanded;
       mergedBodyWalls = diffRegions(O_expanded, whiteZones);
       const shelfInner = offsetRegions(whiteZones, -params.shelfWidthMm, params.joinType);
+      mergedShelfInner = shelfInner;
       mergedBodySlab1 = diffRegions(O_expanded, shelfInner);
       mergedBodyShelf = diffRegions(whiteZones, shelfInner);
       mergedCoverPlate = offsetRegions(whiteZones, -params.toleranceMm, params.joinType);
@@ -551,7 +606,8 @@ export function computeSignSlabs(
     mergedBodyBase = unionRegions(allBodyBase);
     const mergedFootprint = unionRegions(allBodyFootprints);
     const mergedWallCavity = unionRegions(allWallCavities);
-    const mergedShelfInner = unionRegions(allShelfInners);
+    mergedShelfInner = unionRegions(allShelfInners);
+    bodyFootprint = mergedFootprint;
 
     mergedBodyWalls = diffRegions(mergedFootprint, mergedWallCavity);
     mergedBodySlab1 = diffRegions(mergedFootprint, mergedShelfInner);
@@ -567,8 +623,128 @@ export function computeSignSlabs(
       ? unionRegions([...mergedBodyBase, ...slab1])
       : mergedBodyBase;
 
-  let backHoleLandmark: { x: number; y: number; z: number; side: 'back' } | undefined;
-  if (params.ledHoleEnabled && params.ledHoleDiameterMm >= 1.5) {
+  // Tunnel Z-window strictly between bottom plate and underside of cover ledge (supports compact 20mm frames)
+  const zTunnelBottom = Math.max(baseH + 0.4, params.chamberTunnelBottomOffsetMm ?? 1.5);
+  const desiredTunnelH = Math.max(4.0, params.chamberTunnelHeightMm ?? 12.0);
+  const roofMargin = Math.min(1.8, Math.max(1.1, ledgeH * 0.1));
+  const zTunnelTop = Math.min(ledgeH - roofMargin, zTunnelBottom + desiredTunnelH);
+  const tunnelZValid = zTunnelTop > zTunnelBottom + 2.5;
+  const tunnelMidZ = (zTunnelBottom + zTunnelTop) * 0.5;
+
+  const allTunnels: PolygonRegion[] = [];
+  const channelDebug: PolygonRegion[] = [];
+  let chamberStats: ChamberTunnelStats | undefined;
+  let firstChannelLandmark: { x: number; y: number; z: number } | undefined;
+
+  const tunnelPlacement = params.chamberTunnelPlacement ?? 'ring';
+  if ((params.interChamberTunnels ?? true) && (mergedShelfInner.length > 1 || tunnelPlacement === 'ring')) {
+    if (!tunnelZValid) {
+      warnings.push(
+        isDE
+          ? `LED-Raum (${ledgeH} mm) ist für den automatischen LED-Tunnel (${desiredTunnelH} mm ab ${zTunnelBottom} mm) zu niedrig — bitte Rahmenhöhe erhöhen oder Deckel-Tiefe verringern.`
+          : `LED interior height (${ledgeH} mm) is too low for the automatic LED tunnel (${desiredTunnelH} mm from ${zTunnelBottom} mm) — please increase Frame Depth or reduce Cover Depth.`
+      );
+    } else {
+      const tunnelRes =
+        tunnelPlacement === 'ring'
+          ? computePerimeterRaceway(bodyFootprint, slab1, mergedShelfInner, {
+              outerWallMm: params.outerWallMm,
+              holeWallMm: params.holeWallMm,
+              shelfWidthMm: params.shelfWidthMm,
+              racewayWidthMm: params.chamberTunnelWidthMm ?? 10.0,
+              minChamberWidthMm: params.chamberMinWidthMm ?? 10.0,
+            })
+          : computeInterChamberTunnels(bodyFootprint, mergedShelfInner, {
+              outerWallMm: params.outerWallMm,
+              holeWallMm: params.holeWallMm,
+              tunnelWidthMm: params.chamberTunnelWidthMm ?? 10.0,
+              minChamberWidthMm: params.chamberMinWidthMm ?? 10.0,
+              placement: tunnelPlacement,
+            });
+      allTunnels.push(...tunnelRes.tunnelRegions);
+      channelDebug.push(...(tunnelRes.debugRegions ?? tunnelRes.tunnelRegions));
+      chamberStats = tunnelRes.stats;
+      if (tunnelRes.tunnelCenters.length > 0) {
+        firstChannelLandmark = {
+          x: tunnelRes.tunnelCenters[0].x,
+          y: tunnelRes.tunnelCenters[0].y,
+          z: tunnelMidZ,
+        };
+      }
+      if (tunnelRes.stats.skippedNarrowChambers > 0) {
+        warnings.push(
+          isDE
+            ? `${tunnelRes.stats.skippedNarrowChambers} schmale ${tunnelRes.stats.skippedNarrowChambers === 1 ? 'Kammer' : 'Kammern'} (< ${params.chamberMinWidthMm ?? 10} mm) ${tunnelRes.stats.skippedNarrowChambers === 1 ? 'wurde' : 'wurden'} für LED-Tunnel übersprungen.`
+            : `${tunnelRes.stats.skippedNarrowChambers} narrow ${tunnelRes.stats.skippedNarrowChambers === 1 ? 'chamber' : 'chambers'} (< ${params.chamberMinWidthMm ?? 10} mm) skipped for LED tunnels.`
+        );
+      }
+    }
+  } else if (mergedShelfInner.length === 1) {
+    chamberStats = {
+      totalChambers: 1,
+      eligibleChambers: 1,
+      connectedChambers: 1,
+      skippedNarrowChambers: 0,
+      tunnelCount: 0,
+    };
+  }
+
+  if (tunnelZValid && params.customTunnels && params.customTunnels.length > 0 && mergedShelfInner.length > 1) {
+    for (const ct of params.customTunnels) {
+      const customPoly = computeCustomWallTunnel(
+        bodyFootprint,
+        mergedShelfInner,
+        { x: ct.x, y: ct.y },
+        ct.widthMm,
+        params.outerWallMm,
+        params.holeWallMm
+      );
+      if (customPoly.length > 0) {
+        allTunnels.push(...customPoly);
+        channelDebug.push(...customPoly);
+        if (!firstChannelLandmark) {
+          firstChannelLandmark = { x: ct.x, y: ct.y, z: tunnelMidZ };
+        }
+      }
+    }
+  }
+
+  let cableEntryLandmark: SignLandmarks['cableEntry'] | undefined;
+  const effectiveCableMode =
+    params.cableEntryMode && params.cableEntryMode !== 'none'
+      ? params.cableEntryMode
+      : params.ledHoleEnabled
+        ? 'autoBack'
+        : 'none';
+
+  if (effectiveCableMode === 'custom' && params.customCableExit) {
+    const cut = computeCustomCableExitCut(
+      bodyFootprint,
+      mergedShelfInner,
+      slab0,
+      params.customCableExit
+    );
+    if (cut.backHolePoly.length > 0) {
+      slab0 = diffRegions(slab0, cut.backHolePoly);
+      channelDebug.push(...cut.backHolePoly);
+      cableEntryLandmark = cut.landmark;
+    } else if (cut.sideSlotPoly.length > 0) {
+      if (zTunnelTop > zTunnelBottom + 0.4) {
+        allTunnels.push(...cut.sideSlotPoly);
+        channelDebug.push(...cut.sideSlotPoly);
+        cableEntryLandmark = { ...cut.landmark, z: tunnelMidZ };
+      } else {
+        warnings.push(
+          isDE
+            ? 'Der verfügbare LED-Raum ist zu niedrig für einen seitlichen Kabelausschnitt — bitte Rahmenhöhe erhöhen oder Deckel-Tiefe verringern.'
+            : 'Available LED height is too low for a side cable slot — please increase Frame Depth or reduce Cover Depth.'
+        );
+      }
+    }
+  } else if (
+    effectiveCableMode === 'autoBack' &&
+    params.ledHoleDiameterMm >= 1.5
+  ) {
     const cavityUnion = diffRegions(slab0, slab1);
     const pt = findInteriorPoint(cavityUnion.length > 0 ? cavityUnion : slab0);
     if (pt) {
@@ -576,7 +752,8 @@ export function computeSignSlabs(
         { outer: makeCirclePolygon(pt.x, pt.y, params.ledHoleDiameterMm * 0.5, 24), holes: [] },
       ];
       slab0 = diffRegions(slab0, holePoly);
-      backHoleLandmark = { x: pt.x, y: pt.y, z: 0, side: 'back' };
+      channelDebug.push(...holePoly);
+      cableEntryLandmark = { x: pt.x, y: pt.y, z: 0, side: 'back' };
     }
   }
 
@@ -585,15 +762,27 @@ export function computeSignSlabs(
 
   if (mergedCoverPlate.length === 0) {
     warnings.push(
-      'Die Kontur ist stellenweise zu schmal für den aktuellen Wand-/Toleranzabstand — keine Abdeckung erzeugt. Verringere ggf. die Stufenbreite oder Toleranz, oder erhöhe die Modellhöhe.'
+      isDE
+        ? 'Die Kontur ist stellenweise zu schmal für den aktuellen Wand-/Toleranzabstand — keine Abdeckung erzeugt. Verringere ggf. die Stufenbreite oder Toleranz, oder erhöhe die Modellhöhe.'
+        : 'The contour is too narrow in places for the current wall/clearance settings — no cover generated. Try reducing shelf width or clearance, or increasing the model height.'
     );
   } else if (mergedCoverPlate.length < nestedInputs.length) {
     warnings.push(
-      'Einzelne sehr dünne Bereiche waren schmaler als die Toleranz + Wandstärke und wurden in der Abdeckung übersprungen.'
+      isDE
+        ? 'Einzelne sehr dünne Bereiche waren schmaler als die Toleranz + Wandstärke und wurden in der Abdeckung übersprungen.'
+        : 'Some very thin areas were narrower than wall thickness + clearance and were skipped in the cover.'
     );
   }
 
   const coverZOffset = params.coverPrintFlat ? 0 : ledgeH;
+
+  const landmarks: SignLandmarks | undefined =
+    cableEntryLandmark || firstChannelLandmark
+      ? {
+          ...(cableEntryLandmark ? { cableEntry: cableEntryLandmark } : {}),
+          ...(firstChannelLandmark ? { firstChannel: firstChannelLandmark } : {}),
+        }
+      : undefined;
 
   const debug: SignGeometryDebug = {
     inputRegions: nestedInputs.map(({ outer, holes }) => ({ outer, holes })),
@@ -602,15 +791,79 @@ export function computeSignSlabs(
     bodyShelfRegions: mergedBodyShelf,
     coverPlateRegions: coverSlab0,
     coverRimRegions: coverSlab1,
-    landmarks: backHoleLandmark ? { cableEntry: backHoleLandmark } : undefined,
+    ...(channelDebug.length > 0 ? { channelRegions: channelDebug } : {}),
+    ...(chamberStats ? { chamberStats } : {}),
+    ...(landmarks ? { landmarks } : {}),
   };
 
+  const bodySlabs: SlabLayer[] = [{ zBottom: 0, zTop: baseH, regions: slab0 }];
+  if (allTunnels.length > 0 && zTunnelTop > zTunnelBottom + 0.4) {
+    const pruneMicroRegions = (regions: PolygonRegion[], minAreaMm2 = 0.15): PolygonRegion[] => {
+      const kept: PolygonRegion[] = [];
+      for (const r of regions) {
+        if (Math.abs(polygonArea2D(r.outer)) < minAreaMm2) continue;
+        kept.push({
+          outer: r.outer,
+          holes: r.holes.filter((h) => Math.abs(polygonArea2D(h)) >= minAreaMm2),
+        });
+      }
+      return kept;
+    };
+
+    const mergedTunnels = unionRegions(allTunnels);
+    const slab1WithTunnels = pruneMicroRegions(diffRegions(slab1, mergedTunnels), 0.15);
+    if (zTunnelBottom > baseH + 0.05) {
+      bodySlabs.push({ zBottom: baseH, zTop: zTunnelBottom, regions: slab1 });
+    }
+    bodySlabs.push({
+      zBottom: Math.max(baseH, zTunnelBottom),
+      zTop: zTunnelTop,
+      regions: slab1WithTunnels,
+    });
+
+    // Silky-smooth ~37.2-deg corbel growth (0.19 mm per 0.25 mm step < half a 0.4 mm nozzle width)
+    const roofCeilingZ = ledgeH - 0.8;
+    const availRoofH = roofCeilingZ - zTunnelTop;
+    let cursorZ = zTunnelTop;
+    if (availRoofH >= 0.25) {
+      const stepH = 0.25;
+      const stepOutgrow = 0.19; // atan(0.19 / 0.25) ~ 37.2 deg; prime 19 avoids 0.000 mm corner kisses
+      const maxSteps = Math.min(96, Math.floor(availRoofH / stepH));
+      const slab1Area = regionsArea(slab1);
+      let currentSlab = slab1WithTunnels;
+      let prevRemArea = Math.max(0, slab1Area - regionsArea(currentSlab));
+
+      for (let step = 1; step <= maxSteps && prevRemArea >= 0.35; step++) {
+        const expanded = offsetRegions(currentSlab, stepOutgrow, 'square');
+        const nextSlab = pruneMicroRegions(intersectRegions(slab1, expanded), 0.15);
+        if (nextSlab.length === 0) break;
+        const remArea = Math.max(0, slab1Area - regionsArea(nextSlab));
+        if (remArea < 0.35) {
+          break;
+        }
+        if (remArea >= prevRemArea - 0.03) {
+          // Stop if only unreachable/unanchored islands remain
+          break;
+        }
+        bodySlabs.push({
+          zBottom: cursorZ,
+          zTop: cursorZ + stepH,
+          regions: nextSlab,
+        });
+        currentSlab = nextSlab;
+        prevRemArea = remArea;
+        cursorZ += stepH;
+      }
+    }
+
+    bodySlabs.push({ zBottom: cursorZ, zTop: ledgeH, regions: slab1 });
+  } else {
+    bodySlabs.push({ zBottom: baseH, zTop: ledgeH, regions: slab1 });
+  }
+  bodySlabs.push({ zBottom: ledgeH, zTop: totalH, regions: slab2 });
+
   return {
-    bodySlabs: [
-      { zBottom: 0, zTop: baseH, regions: slab0 },
-      { zBottom: baseH, zTop: ledgeH, regions: slab1 },
-      { zBottom: ledgeH, zTop: totalH, regions: slab2 },
-    ],
+    bodySlabs,
     coverSlabs: [
       { zBottom: coverZOffset, zTop: coverZOffset + coverPlateH, regions: coverSlab0 },
       { zBottom: coverZOffset + coverPlateH, zTop: coverZOffset + coverWallH, regions: coverSlab1 },

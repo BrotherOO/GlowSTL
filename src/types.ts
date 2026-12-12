@@ -28,7 +28,30 @@ export type BridgeMode = 'none' | 'silhouettePlate';
 
 export type ImageFillMode = 'filledLightbox' | 'solidSilhouette' | 'cutout';
 
-export type CableEntryMode = 'left' | 'right' | 'back' | 'none';
+export type CableEntryMode = 'left' | 'right' | 'back' | 'custom' | 'none';
+
+export type ChamberTunnelPlacement = 'ring' | 'perimeter' | 'center';
+
+export type WallMountStyle = 'enclosed' | 'open';
+
+export type SingleCableEntryMode = 'none' | 'autoBack' | 'custom';
+
+export type CustomCableExitStyle = 'backHole' | 'sideSlot';
+
+export interface CustomCableExit {
+  style: CustomCableExitStyle;
+  x: number;
+  y: number;
+  sizeMm: number;
+}
+
+export interface CustomTunnelPoint {
+  x: number;
+  y: number;
+  widthMm: number;
+}
+
+export type PlacementMode = 'cableBack' | 'cableSide' | 'customTunnel' | null;
 
 export interface ModularConfig {
   /** Enable modular per-letter interlocking construction */
@@ -55,6 +78,10 @@ export interface ModularConfig {
   wallMountScrewDiaMm: number;
   /** Emboss subtle sequence numbers (1, 2, 3...) on inner floor so parts never get mixed up */
   autoNumbering: boolean;
+  /** Recessed keyhole pocket inner floor clearance style */
+  wallMountStyle?: WallMountStyle;
+  /** Optional interactive 3D custom cable exit when cableEntry === 'custom' */
+  customCableExit?: CustomCableExit | null;
 }
 
 export const DEFAULT_MODULAR_CONFIG: ModularConfig = {
@@ -69,7 +96,9 @@ export const DEFAULT_MODULAR_CONFIG: ModularConfig = {
   cableEntry: 'left',
   wallMountEnabled: true,
   wallMountScrewDiaMm: 9.0,
+  wallMountStyle: 'enclosed',
   autoNumbering: true,
+  customCableExit: null,
 };
 
 export interface SignParams {
@@ -103,6 +132,24 @@ export interface SignParams {
   ledHoleEnabled: boolean;
   /** LED cable slot diameter in mm */
   ledHoleDiameterMm: number;
+  /** Automatically cut internal LED strip tunnels through interior walls separating chambers */
+  interChamberTunnels?: boolean;
+  /** Z-height of inter-chamber LED tunnels in mm (default 12 mm for 10 mm WS2812B strips) */
+  chamberTunnelHeightMm?: number;
+  /** Horizontal width of inter-chamber LED tunnels along walls in mm */
+  chamberTunnelWidthMm?: number;
+  /** Z-offset above bottom plate (default 1.5 mm) so back face remains intact */
+  chamberTunnelBottomOffsetMm?: number;
+  /** Skip narrow chambers/pockets narrower than this width in mm (default 10 mm) */
+  chamberMinWidthMm?: number;
+  /** Place inter-chamber tunnels along the outer perimeter wall or centered */
+  chamberTunnelPlacement?: ChamberTunnelPlacement;
+  /** Power cable entry mode for single-piece SVG / Image signs */
+  cableEntryMode?: SingleCableEntryMode;
+  /** User-placed custom cable exit coordinates in CAD XY (mm) */
+  customCableExit?: CustomCableExit | null;
+  /** Additional user-clicked custom inter-chamber wall tunnel positions */
+  customTunnels?: CustomTunnelPoint[];
 }
 
 export const DEFAULT_SIGN_PARAMS: SignParams = {
@@ -121,6 +168,15 @@ export const DEFAULT_SIGN_PARAMS: SignParams = {
   bridgeBarHeightMm: 8.0,
   ledHoleEnabled: false,
   ledHoleDiameterMm: 6.0,
+  interChamberTunnels: true,
+  chamberTunnelHeightMm: 12.0,
+  chamberTunnelWidthMm: 10.0,
+  chamberTunnelBottomOffsetMm: 1.5,
+  chamberMinWidthMm: 10.0,
+  chamberTunnelPlacement: 'ring',
+  cableEntryMode: 'none',
+  customCableExit: null,
+  customTunnels: [],
 };
 
 export interface TriangleMesh {
@@ -195,6 +251,14 @@ export interface SignGeometryDebug {
   wallMountRegions?: PolygonRegion[];
   /** Exact 3D coordinates of generated features for smooth camera auto-focus */
   landmarks?: SignLandmarks;
+  /** Summary of inter-chamber LED tunnel routing */
+  chamberStats?: {
+    totalChambers: number;
+    eligibleChambers: number;
+    connectedChambers: number;
+    skippedNarrowChambers: number;
+    tunnelCount: number;
+  };
 }
 
 export interface ModularLetterPart {

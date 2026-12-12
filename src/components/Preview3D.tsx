@@ -4,11 +4,19 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type {
   CameraFocusRequest,
   ModularLetterPart,
+  PlacementMode,
   SignParams,
   TriangleMesh,
   ViewMode,
 } from '../types';
 import { createPrintBed3D, STANDARD_BED_SIZE } from './printBed3D';
+
+export interface CustomMarker3D {
+  x: number;
+  y: number;
+  z: number;
+  color: string;
+}
 
 interface Preview3DProps {
   bodyMesh: TriangleMesh | null;
@@ -24,6 +32,9 @@ interface Preview3DProps {
   reframeKey?: number;
   cameraRequest?: CameraFocusRequest | null;
   onUserInteract?: (isTargetOffCenter: boolean) => void;
+  placementMode?: PlacementMode;
+  onSurfacePick?: (pt: { x: number; y: number; z: number }) => void;
+  customMarkers?: CustomMarker3D[];
 }
 
 const INSPECT_PALETTE = [
@@ -52,7 +63,9 @@ function disposeGroupChildren(group: THREE.Group) {
   while (group.children.length > 0) {
     const child = group.children[0];
     group.remove(child);
-    if (child instanceof THREE.Mesh) {
+    if (child instanceof THREE.Group) {
+      disposeGroupChildren(child);
+    } else if (child instanceof THREE.Mesh) {
       child.geometry.dispose();
       if (Array.isArray(child.material)) {
         child.material.forEach((m) => m.dispose());
@@ -77,12 +90,19 @@ export const Preview3D: React.FC<Preview3DProps> = ({
   reframeKey = 0,
   cameraRequest = null,
   onUserInteract,
+  placementMode = null,
+  onSurfacePick,
+  customMarkers = [],
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const lastReframeKeyRef = useRef<number>(-1);
   const lastCameraReqIdRef = useRef<number>(-1);
   const onUserInteractRef = useRef(onUserInteract);
   onUserInteractRef.current = onUserInteract;
+  const placementModeRef = useRef<PlacementMode>(placementMode);
+  placementModeRef.current = placementMode;
+  const onSurfacePickRef = useRef(onSurfacePick);
+  onSurfacePickRef.current = onSurfacePick;
 
   const tweenRef = useRef<{
     active: boolean;
@@ -123,6 +143,7 @@ export const Preview3D: React.FC<Preview3DProps> = ({
     controls: OrbitControls;
     rootGroup: THREE.Group;
     beaconGroup: THREE.Group;
+    markerGroup: THREE.Group;
     printBedGroup: THREE.Group;
     studioFloorGroup: THREE.Group;
     shadowMat: THREE.ShadowMaterial;
@@ -174,6 +195,12 @@ export const Preview3D: React.FC<Preview3DProps> = ({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.075;
+    controls.screenSpacePanning = true;
+    controls.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.PAN,
+      RIGHT: THREE.MOUSE.PAN,
+    };
     controls.maxPolarAngle = Math.PI * 0.96; // Allow smooth underside inspection of back holes & keyhole mounts
     controls.minDistance = 45;
     controls.maxDistance = 1600;
@@ -198,7 +225,11 @@ export const Preview3D: React.FC<Preview3DProps> = ({
       const offCenter = Math.hypot(controls.target.x, controls.target.z) > 5;
       onUserInteractRef.current?.(offCenter);
     };
+    const onUserControlEnd = () => {
+      onUserInteractRef.current?.(controls.target.length() > 5);
+    };
     controls.addEventListener('start', onUserControlStart);
+    controls.addEventListener('end', onUserControlEnd);
 
     // Calm Studio Lighting + underside fill light so back wall features are always well-lit
     const hemiLight = new THREE.HemisphereLight('#ffffff', '#cbd5e1', 1.05);
@@ -272,6 +303,49 @@ export const Preview3D: React.FC<Preview3DProps> = ({
     const beaconGroup = new THREE.Group();
     scene.add(beaconGroup);
 
+    // Persistent markers for custom cable exits & manual wall tunnels
+    const markerGroup = new THREE.Group();
+    scene.add(markerGroup);
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    let downX = 0;
+    let downY = 0;
+
+    const onCanvasPointerDown = (e: PointerEvent) => {
+      downX = e.clientX;
+      downY = e.clientY;
+    };
+
+    const onCanvasPointerUp = (e: PointerEvent) => {
+      if (!placementModeRef.current || !onSurfacePickRef.current) return;
+      if (e.button !== 0) return;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) >= 5) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(rootGroup.children, true);
+      if (hits.length > 0) {
+        const pt = hits[0].point;
+        onSurfacePickRef.current({ x: pt.x, y: -pt.z, z: pt.y });
+      }
+    };
+
+    const onCanvasMouseDown = (e: MouseEvent) => {
+      // Suppress Windows browser autoscroll ring so middle-mouse drag pans smoothly
+      if (e.button === 1) {
+        e.preventDefault();
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onCanvasPointerDown);
+    renderer.domElement.addEventListener('pointerup', onCanvasPointerUp);
+    renderer.domElement.addEventListener('mousedown', onCanvasMouseDown);
+
     sceneRef.current = {
       renderer,
       scene,
@@ -279,6 +353,7 @@ export const Preview3D: React.FC<Preview3DProps> = ({
       controls,
       rootGroup,
       beaconGroup,
+      markerGroup,
       printBedGroup: printBed.group,
       studioFloorGroup,
       shadowMat,
@@ -346,6 +421,10 @@ export const Preview3D: React.FC<Preview3DProps> = ({
         }
       }
 
+      for (const ch of markerGroup.children) {
+        ch.quaternion.copy(camera.quaternion);
+      }
+
       controls.update();
       renderer.render(scene, camera);
     };
@@ -353,10 +432,15 @@ export const Preview3D: React.FC<Preview3DProps> = ({
 
     return () => {
       cancelAnimationFrame(rafId);
+      renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onCanvasPointerUp);
+      renderer.domElement.removeEventListener('mousedown', onCanvasMouseDown);
       controls.removeEventListener('start', onUserControlStart);
+      controls.removeEventListener('end', onUserControlEnd);
       ro.disconnect();
       disposeGroupChildren(rootGroup);
       disposeGroupChildren(beaconGroup);
+      disposeGroupChildren(markerGroup);
       shadowGeo.dispose();
       shadowMat.dispose();
       ringGeo.dispose();
@@ -675,5 +759,47 @@ export const Preview3D: React.FC<Preview3DProps> = ({
     reframeKey,
   ]);
 
-  return <div ref={containerRef} className="preview-3d-canvas" />;
+  // Render persistent 3D markers for custom placed exits & tunnels
+  useEffect(() => {
+    const ctx = sceneRef.current;
+    if (!ctx) return;
+    disposeGroupChildren(ctx.markerGroup);
+    for (const marker of customMarkers) {
+      const holder = new THREE.Group();
+      holder.position.copy(cadToWorld(marker.x, marker.y, marker.z));
+
+      const ringGeo = new THREE.RingGeometry(4.2, 5.8, 32);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: marker.color,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        depthTest: false,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.renderOrder = 990;
+
+      const dotGeo = new THREE.CircleGeometry(1.8, 24);
+      const dotMat = new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthTest: false,
+      });
+      const dot = new THREE.Mesh(dotGeo, dotMat);
+      dot.renderOrder = 989;
+
+      holder.add(dot);
+      holder.add(ring);
+      ctx.markerGroup.add(holder);
+    }
+  }, [customMarkers]);
+
+  return (
+    <div
+      ref={containerRef}
+      className={`preview-3d-canvas ${placementMode ? 'is-picking' : ''}`}
+    />
+  );
 };

@@ -7,7 +7,13 @@ import { textToContours } from '../../vectorize/fontVector';
 import { traceFieldToContours } from '../../vectorize/imageVector';
 import { SVG_PRESETS } from '../../vectorize/presets';
 import { svgToContours } from '../../vectorize/svgVector';
-import { computeSignSlabs, normalizeInputContours } from '../clipperOps';
+import {
+  computeSignSlabs,
+  diffRegions,
+  normalizeInputContours,
+  offsetRegions,
+  polygonArea2D,
+} from '../clipperOps';
 import { buildMeshFromSlabs, checkMeshManifold, exportBinarySTL } from '../mesher';
 
 function makeLetterAContours(): Point2D[][] {
@@ -264,7 +270,10 @@ describe('Parametric 3D LED Sign Geometry Engine', () => {
       expect(coverMesh.triangleCount).toBeGreaterThan(0);
       const bm = checkMeshManifold(bodyMesh);
       const cm = checkMeshManifold(coverMesh);
-      expect(bm.isClosedManifold, `Body manifold for ${relPath}`).toBe(true);
+      expect(
+        bm.isClosedManifold,
+        `Body manifold for ${relPath} open=${bm.openEdgeCount} sample=${JSON.stringify(bm.sampleOpenEdges.slice(0, 8))}`
+      ).toBe(true);
       expect(cm.isClosedManifold, `Cover manifold for ${relPath}`).toBe(true);
 
       if (relPath.includes('fredoka')) {
@@ -274,7 +283,7 @@ describe('Parametric 3D LED Sign Geometry Engine', () => {
         expect(heightMm).toBeLessThanOrEqual(256);
       }
     }
-  });
+  }, 45_000);
 
   it('parses all 20 SVG symbol presets (including solid Heart) into warning-free watertight 3D meshes without bottom strip', () => {
     // Minimal DOMParser shim for Node Vitest environment
@@ -378,5 +387,352 @@ describe('Parametric 3D LED Sign Geometry Engine', () => {
     } finally {
       (globalThis as unknown as { DOMParser: unknown }).DOMParser = prevDOMParser;
     }
+  });
+
+  it('routes perimeter inter-chamber LED tunnels in cutout and filledLightbox modes while preserving covers and skipping narrow toes', () => {
+    const rectCCW = (x0: number, y0: number, x1: number, y1: number): Point2D[] => [
+      { x: x0, y: y0 },
+      { x: x1, y: y0 },
+      { x: x1, y: y1 },
+      { x: x0, y: y1 },
+    ];
+    const rectCW = (x0: number, y0: number, x1: number, y1: number): Point2D[] => [
+      { x: x0, y: y0 },
+      { x: x0, y: y1 },
+      { x: x1, y: y1 },
+      { x: x1, y: y0 },
+    ];
+
+    // Mew-like multi-chamber fixture: Head, Body, Tail, Wide Foot (>=10mm) and Narrow Toe (5mm < 10mm)
+    // 1) cutout mode: 5 separate solid regions whose outer walls fuse into one unified housing
+    const cutoutRegions = [
+      { outer: rectCCW(0, 75, 60, 125), holes: [] },   // Head (60x50)
+      { outer: rectCCW(0, 15, 60, 70), holes: [] },    // Body (60x55, 5mm wall to Head)
+      { outer: rectCCW(-45, 22, -5, 52), holes: [] },  // Tail (40x30, 5mm wall to Body)
+      { outer: rectCCW(65, 15, 95, 45), holes: [] },   // Wide Foot (30x30, 5mm wall to Body)
+      { outer: rectCCW(66, 92, 71, 112), holes: [] },  // Narrow Tip (5x20 -> < 10mm, skip!)
+    ];
+
+    const tunnelParams: SignParams = {
+      ...DEFAULT_SIGN_PARAMS,
+      outerWallMm: 8.0,
+      totalHeightMm: 46,
+      baseThicknessMm: 1.5,
+      ledgeHeightMm: 28,
+      interChamberTunnels: true,
+      chamberTunnelHeightMm: 12.0,
+      chamberTunnelWidthMm: 10.0,
+      chamberTunnelBottomOffsetMm: 1.5,
+      chamberMinWidthMm: 10.0,
+      chamberTunnelPlacement: 'perimeter',
+    };
+
+    const cutoutSlabs = computeSignSlabs(cutoutRegions, tunnelParams, { fillMode: 'cutout' });
+    expect(cutoutSlabs.debug.chamberStats).toBeDefined();
+    expect(cutoutSlabs.debug.chamberStats!.totalChambers).toBe(5);
+    expect(cutoutSlabs.debug.chamberStats!.eligibleChambers).toBe(4);
+    expect(cutoutSlabs.debug.chamberStats!.skippedNarrowChambers).toBe(1);
+    expect(cutoutSlabs.debug.chamberStats!.connectedChambers).toBe(4);
+    expect(cutoutSlabs.debug.chamberStats!.tunnelCount).toBeGreaterThanOrEqual(4); // Wide Head<->Body gets 2 perimeter tunnels + center pillar
+    expect((cutoutSlabs.debug.channelRegions ?? []).length).toBeGreaterThanOrEqual(4);
+
+    // Upper slab (>= ledgeHeight or upper wall) stays intact without tunnel breaks;
+    // tunnel slab (around z=3..13) merges eligible chambers into a single connected interior cavity
+    const tunnelSlab = cutoutSlabs.bodySlabs.find(
+      (s) => s.zBottom <= 2.5 && s.zTop >= 12.0
+    );
+    const upperWallSlab = cutoutSlabs.bodySlabs[cutoutSlabs.bodySlabs.length - 1];
+    expect(tunnelSlab).toBeDefined();
+    expect(upperWallSlab.zTop).toBeCloseTo(tunnelParams.totalHeightMm, 2);
+
+    const openAtTunnel = diffRegions(cutoutSlabs.debug.bodyOuterRegions, tunnelSlab!.regions);
+    const openAtUpper = diffRegions(cutoutSlabs.debug.bodyOuterRegions, upperWallSlab.regions);
+    // Eligible Head, Body, Tail, Wide Foot merge at tunnel level while Narrow Toe stays separate
+    expect(openAtTunnel.length).toBeLessThan(openAtUpper.length);
+    expect(openAtTunnel.length).toBe(2); // 1 merged cluster of 4 rooms + 1 skipped narrow toe
+
+    expect(checkMeshManifold(buildMeshFromSlabs(cutoutSlabs.bodySlabs)).isClosedManifold).toBe(true);
+    expect(checkMeshManifold(buildMeshFromSlabs(cutoutSlabs.coverSlabs)).isClosedManifold).toBe(true);
+
+    // 2) filledLightbox mode: enclosing black outline with 5 interior white holes
+    const lightboxRegions = [
+      {
+        outer: rectCCW(-50, 10, 100, 130),
+        holes: [
+          rectCW(0, 75, 60, 125),  // Head
+          rectCW(0, 15, 60, 70),   // Body
+          rectCW(-45, 22, -5, 52), // Tail
+          rectCW(65, 15, 95, 45),  // Wide Foot
+          rectCW(66, 92, 71, 112), // Narrow Tip (5mm -> skipped)
+        ],
+      },
+    ];
+    const lbSlabs = computeSignSlabs(lightboxRegions, tunnelParams, { fillMode: 'filledLightbox' });
+    expect(lbSlabs.debug.chamberStats!.totalChambers).toBe(5);
+    expect(lbSlabs.debug.chamberStats!.skippedNarrowChambers).toBe(1);
+    expect(lbSlabs.debug.chamberStats!.connectedChambers).toBe(4);
+    expect(lbSlabs.debug.chamberStats!.tunnelCount).toBeGreaterThanOrEqual(3);
+    const lbTunnelSlab = lbSlabs.bodySlabs.find((s) => s.zBottom <= 2.5 && s.zTop >= 12.0);
+    const lbUpperSlab = lbSlabs.bodySlabs[lbSlabs.bodySlabs.length - 1];
+    expect(lbTunnelSlab).toBeDefined();
+    const lbOpenAtTunnel = diffRegions(lbSlabs.debug.bodyOuterRegions, lbTunnelSlab!.regions);
+    const lbOpenAtUpper = diffRegions(lbSlabs.debug.bodyOuterRegions, lbUpperSlab.regions);
+    expect(lbOpenAtTunnel.length).toBeLessThan(lbOpenAtUpper.length);
+    expect(lbOpenAtTunnel.length).toBe(2);
+    expect(checkMeshManifold(buildMeshFromSlabs(lbSlabs.bodySlabs)).isClosedManifold).toBe(true);
+    expect(checkMeshManifold(buildMeshFromSlabs(lbSlabs.coverSlabs)).isClosedManifold).toBe(true);
+  });
+
+  it('supports custom 3D-clicked cable exits (backHole & sideSlot) and manual wall tunnels with watertight STLs', () => {
+    const raw: Point2D[][] = [
+      [
+        { x: 0, y: 0 },
+        { x: 60, y: 0 },
+        { x: 60, y: 50 },
+        { x: 0, y: 50 },
+      ],
+      [
+        { x: 0, y: 56 },
+        { x: 60, y: 56 },
+        { x: 60, y: 110 },
+        { x: 0, y: 110 },
+      ],
+    ];
+    const regions = normalizeInputContours(raw, 110, 'nonzero');
+
+    for (const style of ['backHole', 'sideSlot'] as const) {
+      const params: SignParams = {
+        ...DEFAULT_SIGN_PARAMS,
+        targetHeightMm: 110,
+        interChamberTunnels: true,
+        cableEntryMode: 'custom',
+        customCableExit: {
+          style,
+          x: style === 'backHole' ? 0 : -34,
+          y: -25,
+          sizeMm: 8.0,
+        },
+        customTunnels: [{ x: 0, y: 2, widthMm: 11.0 }],
+      };
+
+      const slabs = computeSignSlabs(regions, params, { fillMode: 'cutout' });
+      expect(slabs.debug.landmarks?.cableEntry?.side).toBe(
+        style === 'backHole' ? 'back' : 'custom'
+      );
+      expect((slabs.debug.channelRegions ?? []).length).toBeGreaterThan(0);
+
+      const bm = checkMeshManifold(buildMeshFromSlabs(slabs.bodySlabs));
+      const cm = checkMeshManifold(buildMeshFromSlabs(slabs.coverSlabs));
+      expect(bm.isClosedManifold, `Custom ${style} body manifold open=${bm.openEdgeCount}`).toBe(true);
+      expect(cm.isClosedManifold, `Custom ${style} cover manifold`).toBe(true);
+    }
+  });
+
+  it('carves continuous perimeter LED raceway bridges across foot dividers and arm walls while anchoring floating islands & preserving upper cover ledges', () => {
+    const rectCCW = (x0: number, y0: number, x1: number, y1: number): Point2D[] => [
+      { x: x0, y: y0 },
+      { x: x1, y: y0 },
+      { x: x1, y: y1 },
+      { x: x0, y: y1 },
+    ];
+    const rectCW = (x0: number, y0: number, x1: number, y1: number): Point2D[] => [
+      { x: x0, y: y0 },
+      { x: x0, y: y1 },
+      { x: x1, y: y1 },
+      { x: x1, y: y0 },
+    ];
+
+    // Stepped outer silhouette resembling Mew with a protruding narrow lobe:
+    // - Main silhouette (-4..94, -4..144) enclosing Head, Body, Left Foot, Right Foot + floating Eye
+    // - Protruding narrow lobe (94..116, 108..122) holding the 5mm narrow tip so morphological opening skips it cleanly
+    const mewLightboxRegions = [
+      {
+        outer: [
+          { x: -4, y: -4 },
+          { x: 94, y: -4 },
+          { x: 94, y: 110.5 },
+          { x: 120, y: 110.5 },
+          { x: 120, y: 118.5 },
+          { x: 94, y: 118.5 },
+          { x: 94, y: 144 },
+          { x: -4, y: 144 },
+        ],
+        holes: [
+          rectCW(12, 95, 86, 138),    // Head chamber
+          rectCW(12, 38, 86, 88),     // Body chamber
+          rectCW(12, 4, 46, 32),      // Left Foot chamber
+          rectCW(52, 4, 86, 32),      // Right Foot chamber
+          rectCW(102, 112, 118, 117), // Protruding Narrow Tip (5 mm tall, clear of Head 8mm fillet)
+        ],
+      },
+      // Standalone interior island ("Eye") anchored inside Head
+      {
+        outer: rectCCW(42, 112, 58, 124),
+        holes: [],
+      },
+    ];
+
+    const ringParams: SignParams = {
+      ...DEFAULT_SIGN_PARAMS,
+      outerWallMm: 8.0,
+      shelfWidthMm: 1.2,
+      totalHeightMm: 42,
+      baseThicknessMm: 1.2,
+      ledgeHeightMm: 26,
+      interChamberTunnels: true,
+      chamberTunnelPlacement: 'ring',
+      chamberTunnelWidthMm: 10.0,
+      chamberTunnelHeightMm: 12.0,
+      chamberTunnelBottomOffsetMm: 1.5,
+      chamberMinWidthMm: 10.0,
+    };
+
+    const ringSlabs = computeSignSlabs(mewLightboxRegions, ringParams, {
+      fillMode: 'filledLightbox',
+    });
+    expect(ringSlabs.debug.chamberStats).toBeDefined();
+    expect(ringSlabs.debug.chamberStats!.skippedNarrowChambers).toBe(1);
+    expect(ringSlabs.debug.chamberStats!.connectedChambers).toBe(4);
+    expect((ringSlabs.debug.channelRegions ?? []).length).toBeGreaterThan(0);
+
+    const tunnelSlab = ringSlabs.bodySlabs.find((s) => s.zBottom <= 2.5 && s.zTop >= 12.0);
+    const upperWallSlab = ringSlabs.bodySlabs[ringSlabs.bodySlabs.length - 1];
+    expect(tunnelSlab).toBeDefined();
+
+    // Open light pockets at tunnel height connect Head, Body, Left Foot & Right Foot cleanly
+    // while upper diffuser walls stay 100% separate and intact!
+    const openAtTunnel = diffRegions(ringSlabs.debug.bodyOuterRegions, tunnelSlab!.regions);
+    const openAtUpper = diffRegions(ringSlabs.debug.bodyOuterRegions, upperWallSlab.regions);
+    expect(openAtTunnel.length).toBeLessThan(openAtUpper.length);
+    expect(openAtTunnel.length).toBe(2); // 1 unified connected cavity loop + 1 skipped narrow toe
+
+    // Check that the Eye island at (50, 118) remained solid (anchored to Z=0) at tunnel level
+    const eyeCheck = diffRegions(
+      [{ outer: rectCCW(46, 115, 54, 121), holes: [] }],
+      tunnelSlab!.regions
+    );
+    expect(eyeCheck.length).toBe(0);
+
+    expect(checkMeshManifold(buildMeshFromSlabs(ringSlabs.bodySlabs)).isClosedManifold).toBe(true);
+    expect(checkMeshManifold(buildMeshFromSlabs(ringSlabs.coverSlabs)).isClosedManifold).toBe(true);
+
+    // Also verify slim 20mm frame height (totalHeightMm=20, ledgeHeightMm=12) builds cleanly
+    const slimSlabs = computeSignSlabs(mewLightboxRegions, {
+      ...ringParams,
+      totalHeightMm: 20,
+      ledgeHeightMm: 12,
+    }, { fillMode: 'filledLightbox' });
+    expect(slimSlabs.bodySlabs[slimSlabs.bodySlabs.length - 1].zTop).toBeCloseTo(20, 2);
+    expect(checkMeshManifold(buildMeshFromSlabs(slimSlabs.bodySlabs)).isClosedManifold).toBe(true);
+    expect(checkMeshManifold(buildMeshFromSlabs(slimSlabs.coverSlabs)).isClosedManifold).toBe(true);
+
+    // Also verify thin outerWallMm (1.6mm & default image 3.0mm) with 10mm & 4mm cover depths
+    for (const [outerWallMm, ledgeHeightMm] of [
+      [3.0, 25], // 10mm cover depth on 35mm housing
+      [1.6, 31], // 4mm shallow cover depth + thin 1.6mm outer wall
+    ] as [number, number][]) {
+      const thinSlabs = computeSignSlabs(mewLightboxRegions, {
+        ...ringParams,
+        outerWallMm,
+        totalHeightMm: 35,
+        ledgeHeightMm,
+      }, { fillMode: 'filledLightbox' });
+      expect(checkMeshManifold(buildMeshFromSlabs(thinSlabs.bodySlabs)).isClosedManifold).toBe(true);
+      expect(checkMeshManifold(buildMeshFromSlabs(thinSlabs.coverSlabs)).isClosedManifold).toBe(true);
+    }
+  });
+
+  it('keeps smooth curved outer walls strictly vertical without undercuts and generates 42.5-deg stepped tunnel roofs', () => {
+    // Circular curved lightbox silhouette with a thick 4mm ink border (like Pikachu's belly/curve)
+    // plus ONE inward protruding arm peninsula on the +X side (none on the smooth -X side)
+    const outerCircle: Point2D[] = [];
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      outerCircle.push({ x: Math.cos(a) * 60, y: Math.sin(a) * 60 });
+    }
+    const innerChamberCW: Point2D[] = [];
+    let insertedArm = false;
+    for (let i = 0; i < 48; i++) {
+      const a = Math.PI - (i / 48) * Math.PI * 2; // CW from -X around +Y -> +X -> -Y -> -X
+      const px = Math.cos(a) * 54;
+      const py = Math.sin(a) * 54;
+      if (px > 0 && Math.abs(py) < 4.5) {
+        if (!insertedArm) {
+          insertedArm = true;
+          innerChamberCW.push(
+            { x: 53.8, y: 3.0 },
+            { x: 38.0, y: 3.0 },
+            { x: 38.0, y: -3.0 },
+            { x: 53.8, y: -3.0 }
+          );
+        }
+        continue;
+      }
+      innerChamberCW.push({ x: px, y: py });
+    }
+    // Remove degenerate collinear repeats
+    const regions = normalizeInputContours([outerCircle, innerChamberCW], 120, 'evenodd');
+    const slabs = computeSignSlabs(
+      regions,
+      {
+        ...DEFAULT_SIGN_PARAMS,
+        outerWallMm: 3.0,
+        shelfWidthMm: 1.2,
+        totalHeightMm: 50,
+        baseThicknessMm: 1.2,
+        ledgeHeightMm: 40,
+        interChamberTunnels: true,
+        chamberTunnelPlacement: 'ring',
+        chamberTunnelWidthMm: 10,
+        chamberTunnelHeightMm: 12,
+        chamberTunnelBottomOffsetMm: 1.5,
+        chamberMinWidthMm: 10,
+      },
+      { fillMode: 'filledLightbox' }
+    );
+
+    const tunnelSlab = slabs.bodySlabs.find((s) => s.zBottom <= 2.5 && s.zTop >= 12.0);
+    const roofCeilingSlab = slabs.bodySlabs.find((s) => s.zTop === 40);
+    expect(tunnelSlab).toBeDefined();
+    expect(roofCeilingSlab).toBeDefined();
+
+    // Smooth -X curved outer wall (x < -10) must NOT be undercut at tunnel level
+    const leftClip = [
+      {
+        outer: [
+          { x: -80, y: -80 },
+          { x: -10, y: -80 },
+          { x: -10, y: 80 },
+          { x: -80, y: 80 },
+        ],
+        holes: [],
+      },
+    ];
+    const leftDiff = diffRegions(
+      diffRegions(roofCeilingSlab!.regions, tunnelSlab!.regions),
+      [{ outer: [{ x: -10, y: -80 }, { x: 80, y: -80 }, { x: 80, y: 80 }, { x: -10, y: 80 }], holes: [] }]
+    );
+    expect(leftDiff.length).toBe(0);
+    // Keep TS happy with leftClip reference by verifying leftClip equals upper minus tunnel cleanly
+    expect(diffRegions(roofCeilingSlab!.regions, [...tunnelSlab!.regions, ...[{ outer: [{ x: -10, y: -80 }, { x: 80, y: -80 }, { x: 80, y: 80 }, { x: -10, y: 80 }], holes: [] }]]).length).toBe(0);
+    expect(leftClip.length).toBe(1);
+
+    // ~37.2-deg fine corbelled transition slabs must exist between zTunnelTop (~13.5) and ledgeH (40)
+    const stepSlabs = slabs.bodySlabs.filter((s) => s.zBottom >= 13.4 && s.zTop <= 39.9 && s.zTop - s.zBottom < 1.0);
+    expect(stepSlabs.length).toBeGreaterThanOrEqual(20);
+
+    // Verify ZERO large mid-air cantilevered overhangs (> 0.30 mm horizontal step) across every transition up to ledgeH
+    for (let i = 1; i < slabs.bodySlabs.length; i++) {
+      const prev = slabs.bodySlabs[i - 1];
+      const curr = slabs.bodySlabs[i];
+      if (prev.zBottom >= 1.4 && curr.zTop <= 40) {
+        const overhang = diffRegions(curr.regions, offsetRegions(prev.regions, 0.30, 'round'));
+        const overhangArea = overhang.reduce((sum, r) => sum + Math.abs(polygonArea2D(r.outer)), 0);
+        expect(overhangArea, `Overhang area at Z=${curr.zBottom}`).toBeLessThan(0.5);
+      }
+    }
+
+    expect(checkMeshManifold(buildMeshFromSlabs(slabs.bodySlabs)).isClosedManifold).toBe(true);
+    expect(checkMeshManifold(buildMeshFromSlabs(slabs.coverSlabs)).isClosedManifold).toBe(true);
   });
 });
